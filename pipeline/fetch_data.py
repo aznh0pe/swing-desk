@@ -2,7 +2,7 @@
 
     python pipeline/fetch_data.py --mode auto --out out
 
-Modes: auto | daily | intraday | premarket | earnings | history | universe | all
+Modes: auto | daily | intraday | premarket | earnings | history | universe | sessioncheck | all
 `out/` holds the current contents of the `data` branch; this script updates it in place.
 Design rules: never overwrite good data with worse data, retry everything, record what
 failed in meta.json so the scanner can see data health.
@@ -150,6 +150,115 @@ def _clean(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop_duplicates(["date", "ticker"], keep="last").sort_values(["ticker", "date"])
 
 
+# ----------------------------------------------------------------------------- regular-session guards
+# Overnight ("23/5") trading starts Sunday Dec 6, 2026: exchanges add a night session from 9:00 PM to 4:00 AM ET and
+# the consolidated tape's trade date rolls at 9:00 PM ET. The desk's rules are built on regular-session daily bars
+# (9:30 AM to 4:00 PM ET, official open and close), which do not change. Two things a price source could start doing
+# would quietly corrupt them, so both are guarded here and again when the engine reads the file:
+#   1. showing a daily bar for the next trading day from 9:00 PM the evening before (night-session prices in a bar
+#      that looks like a day)      -> _started_bars keeps a bar only once its regular session has opened;
+#   2. folding extended-hours or night prices into a day's high and low
+#                                  -> session_check compares each final bar with the session's own 5-minute bars.
+REGULAR_OPEN = dt.time(9, 30)
+CHECK_TICKERS = ["SPY", "QQQ", "IWM", "DIA", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "AVGO",
+                 "JPM", "XOM", "UNH", "LLY", "COST", "NFLX", "PLTR", "XLF", "XLE", "XLK", "SMH", "TLT", "GLD"]
+CHECK_TOL = 0.004        # a daily high or low this far outside the regular session's 5-minute range is a mismatch
+CHECK_MIN_FLAGGED = 3    # ...and it takes this many tickers (and a fifth of those checked) to call it
+
+
+def _started_bars(df: pd.DataFrame, now_et: dt.datetime) -> pd.DataFrame:
+    """Drop daily bars whose regular session has not opened yet (dated after today, or today before 9:30 AM ET)."""
+    if df.empty:
+        return df
+    today = pd.Timestamp(now_et.date())
+    last_ok = today if now_et.time() >= REGULAR_OPEN else today - pd.Timedelta(days=1)
+    keep = pd.to_datetime(df["date"]).dt.normalize() <= last_ok
+    if (~keep).any():
+        log(f"dropped {int((~keep).sum())} daily rows dated after {last_ok.date()} (their regular session has not opened)")
+    return df[keep]
+
+
+def compare_with_session(daily_today: pd.DataFrame, bars: pd.DataFrame, close_t: dt.time) -> dict:
+    """daily_today: one row per ticker (high, low) for the day; bars: that day's 5-minute bars (naive ET).
+    Returns {"checked", "flagged", "status"}: which tickers' daily range lies outside the regular session's own."""
+    flagged, checked = [], 0
+    if not bars.empty:
+        t = bars["date"].dt.time
+        bars = bars[(t >= REGULAR_OPEN) & (t < close_t)]
+    day = daily_today.set_index("ticker")
+    for tk, g in (bars.groupby("ticker") if not bars.empty else []):
+        if tk not in day.index or len(g) < 12:
+            continue
+        checked += 1
+        hi, lo = float(g["high"].max()), float(g["low"].min())
+        if float(day.at[tk, "high"]) > hi * (1 + CHECK_TOL) or float(day.at[tk, "low"]) < lo * (1 - CHECK_TOL):
+            flagged.append(tk)
+    if checked < 8:
+        status = "unknown"
+    else:
+        status = "mismatch" if len(flagged) >= max(CHECK_MIN_FLAGGED, checked / 5) else "ok"
+    return {"checked": checked, "flagged": sorted(flagged)[:12], "status": status}
+
+
+CHECK_HISTORY = 40       # sessions of results kept in meta["session_check_history"]
+
+
+def _close_time(day) -> dt.time:
+    return dt.time(13, 0) if (cal and cal.is_early_close(pd.Timestamp(day).date())) else dt.time(16, 0)
+
+
+def session_check(daily: pd.DataFrame, tickers: list[str], meta: dict, days, period: str = "5d"):
+    """Do the daily bars for `days` describe the regular session only? Run for each day's final bars (and for the
+    last 20 sessions at once with --mode sessioncheck, which every push of the pipeline does, so a baseline of
+    ordinary days exists before the first night session). Writes meta["session_check"] (the newest day checked; the
+    engine turns a mismatch for the last bar into a warning on every scan) and keeps each day's result in
+    meta["session_check_history"]. Never raises."""
+    days = sorted(pd.Timestamp(d).normalize() for d in (days if isinstance(days, (list, tuple, set)) else [days]))
+    if not days:
+        return
+    try:
+        import yfinance as yf
+        have = set(tickers)
+        sample = [t for t in CHECK_TICKERS if t in have]
+        dd = pd.to_datetime(daily["date"]).dt.normalize()
+        raw = yf.download(sample, period=period, interval="5m", prepost=False, group_by="ticker", threads=True,
+                          progress=False, auto_adjust=False, timeout=30)
+        bars = _long_from_yf(raw, sample)
+        bar_day = bars["date"].dt.normalize() if not bars.empty else None
+        hist = {h["day"]: h for h in meta.get("session_check_history") or [] if isinstance(h, dict) and h.get("day")}
+        res = None
+        for day in days:
+            d = daily[(dd == day) & (daily["ticker"].isin(sample))]
+            if d.empty:
+                continue
+            res = compare_with_session(d, bars[bar_day == day] if bar_day is not None else bars, _close_time(day))
+            key = str(day.date())
+            hist[key] = {"day": key, "checked": res["checked"], "flagged": res["flagged"], "status": res["status"]}
+            log(f"session check {key}: {res['status']}, {len(res['flagged'])} of {res['checked']} flagged {res['flagged']}")
+        if res is not None:
+            newest = max(hist)
+            meta["session_check"] = dict(hist[newest])
+            meta["session_check_history"] = [hist[k] for k in sorted(hist)][-CHECK_HISTORY:]
+    except Exception as e:
+        errors.append(f"session check: {e!r}"[:160])
+        meta["session_check"] = {"day": str(days[-1].date()), "status": "unknown", "checked": 0, "flagged": []}
+
+
+def mode_sessioncheck(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
+    """The bar check for the last 20 finished sessions in the file."""
+    p = out / "daily.csv.gz"
+    if not p.exists():
+        errors.append("session check: no daily file")
+        return
+    daily = pd.read_csv(p)
+    daily = daily[daily["ticker"].isin(CHECK_TICKERS)].copy()
+    daily["date"] = pd.to_datetime(daily["date"]).dt.normalize()
+    done = now_et.date() if now_et.time() >= (dt.datetime.combine(now_et.date(), _close_time(now_et.date()))
+                                              + dt.timedelta(minutes=20)).time() else now_et.date() - dt.timedelta(days=1)
+    days = sorted(d for d in daily["date"].unique() if pd.Timestamp(d).date() <= done)[-20:]
+    session_check(daily, tickers, meta, days, period="1mo")
+
+
 # ----------------------------------------------------------------------------- modes
 
 def mode_daily(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime,
@@ -174,7 +283,7 @@ def mode_daily(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
             new = pd.concat([new] + rec, ignore_index=True)
             got = set(pd.concat(rec)["ticker"])
             failed = [t for t in failed if t not in got]
-    new = _clean(new)
+    new = _started_bars(_clean(new), now_et)
     old_p = out / "daily.csv.gz"
     old = pd.read_csv(old_p) if old_p.exists() else pd.DataFrame()
     have = set(new["ticker"]) if not new.empty else set()
@@ -208,6 +317,7 @@ def mode_daily(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
     if pd.Timestamp(last).date() == now_et.date() and now_et.time() >= (dt.datetime.combine(now_et.date(), close_t)
                                                                          + dt.timedelta(minutes=20)).time():
         meta["daily_final_for"] = str(now_et.date())
+        session_check(new, tickers, meta, now_et.date())
     log(f"daily: wrote {len(new)} rows, last {last}, coverage {coverage:.0%}")
 
 
@@ -248,9 +358,12 @@ def mode_premarket(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt
                 time.sleep(4 * (attempt + 1))
         if lg.empty:
             continue
-        # _long_from_yf normalised timestamps to naive ET
+        # _long_from_yf normalised timestamps to naive ET. Only this morning's bars before the open count: with a
+        # night session, "1d" of extended-hours bars can begin the evening before (9:00 PM ET), and a ticker with
+        # no trade yet today must not show yesterday's pre-market price as this morning's.
+        today = pd.Timestamp(now_et.date())
         for t, g in lg.groupby("ticker"):
-            g = g[g["date"].dt.time < dt.time(9, 30)]
+            g = g[(g["date"].dt.normalize() == today) & (g["date"].dt.time < REGULAR_OPEN)]
             if g.empty:
                 continue
             rows.append({"ticker": t, "pm_last": round(float(g["close"].iloc[-1]), 4),
@@ -332,7 +445,7 @@ def mode_earnings(out: pathlib.Path, stocks: list[str], meta: dict, now_et: dt.d
 def mode_history(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
     log("history rebuild from 2008")
     df, failed = yf_download(tickers, start="2008-01-01", interval="1d")
-    df = _clean(df)
+    df = _started_bars(_clean(df), now_et)
     if df.empty or df["ticker"].nunique() < 0.6 * len(tickers):
         errors.append("history: too little data, kept previous")
         return
@@ -421,7 +534,8 @@ def main():
     if a.mode == "auto":
         modes = plan_auto(now_et, meta, out)
     elif a.mode == "all":
-        modes = ["history", "daily", "earnings"] + (["intraday"] if cal and cal.market_phase() == "open" else [])
+        modes = (["history", "daily", "earnings"] + (["intraday"] if cal and cal.market_phase() == "open" else [])
+                 + ["sessioncheck"])
     else:
         modes = [m.strip() for m in a.mode.split(",")]
     modes = [m for m in modes if m != "universe"]
@@ -441,6 +555,7 @@ def main():
              "intraday": lambda: mode_intraday(out, tickers, meta, now_et),
              "premarket": lambda: mode_premarket(out, tickers, meta, now_et),
              "earnings": lambda: mode_earnings(out, stocks, meta, now_et),
+             "sessioncheck": lambda: mode_sessioncheck(out, tickers, meta, now_et),
              "history": lambda: mode_history(out, tickers, meta, now_et)}[m]()
         except Exception as e:
             errors.append(f"{m} crashed: {e!r}"[:300])

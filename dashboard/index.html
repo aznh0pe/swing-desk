@@ -1057,6 +1057,8 @@ function viewAlerts() {
   const featured = entries.filter((a) => !a.also_qualified).sort((a, b) => (num(a.rank) ?? 99) - (num(b.rank) ?? 99) || (num(b.score) || 0) - (num(a.score) || 0));
   const extra = entries.filter((a) => a.also_qualified);
   if (extra.length || featured.length > PLACE_FIRST) html += `<p class="small muted" style="margin:0 0 10px">Top picks are the best scores, at most 2 per sector (your open positions count) and 3 per strategy, 8 at most. Place #1–#${PLACE_FIRST} first: on crowded days since 2008 the first three won most often and earned the most.${extra.length ? ` The other ${extra.length} A+ setup${extra.length === 1 ? " is" : "s are"} optional, and still graded every day.` : ""}</p>`;
+  // Nov 28, 2026: overnight ("23/5") trading starts Dec 6. The desk's orders stay regular-session orders (engine: SESSION_RULE)
+  if (featured.length || extra.length) html += `<p class="small muted" style="margin:0 0 10px">${SESSION_RULE}</p>`;
   html += featured.length ? `<div class="grid g-tickets">${featured.map((a) => ticket(a, today)).join("")}</div>` : `<div class="empty"><b>No open A+ setups.</b> New setups land after the 2:05 PM PT post-close scan, ready to place as limit orders before the next open. If a day has none, that is the filter doing its job.</div>`;
   if (extra.length) html += `<details class="panel"><summary>Optional remaining A+ setups (${extra.length}): not tonight's top picks (outside the top 8, or capped by sector or strategy)</summary>
     <div class="tbl-wrap" style="margin-top:10px"><table><thead><tr><th>Ticker</th><th>Strategy</th><th class="n">Score</th><th class="n">Win %</th><th class="n">Buy limit</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Shares</th><th class="n">Cost</th><th class="n">% of portfolio</th><th>Why not a top pick</th><th></th></tr></thead><tbody>
@@ -1103,6 +1105,7 @@ function ticketAside(a) {
 }
 // Nov 23, 2026: on a crowded night the first three top picks are the ones to place first (engine: PLACE_FIRST)
 const PLACE_FIRST = 3;
+const SESSION_RULE = "Regular hours only: place every buy, stop and target as a regular-session order and leave extended-hours and overnight (24-hour) trading switched off for them. The tested fills, stops and targets are regular-session prices, overnight markets are thin, and the pre-market check can only cancel an order that hasn't already filled.";
 function pickPill(a) {
   const r = num(a.rank); if (r === null || a.also_qualified || a.withdrawn) return "";
   return r <= PLACE_FIRST ? `<div class="pick"><span class="pill good">Place first</span></div>` : `<div class="pick"><span class="pill neutral" title="Place it after #1-#${PLACE_FIRST}, if you still have a free slot">Next in line</span></div>`;

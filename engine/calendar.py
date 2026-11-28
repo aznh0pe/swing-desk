@@ -38,6 +38,16 @@ EARLY_CLOSES = {
     "2028-07-03", "2028-11-24",
 }
 
+# Overnight ("23/5") trading. From Sunday Dec 6, 2026 at 9:00 PM ET, Nasdaq, NYSE Arca, Cboe EDGX, MEMX and 24X
+# trade a night session from 9:00 PM to 4:00 AM ET, Sunday night to Thursday night, with a pause from 8 to 9 PM.
+# What does not change: the regular session (9:30 AM to 4:00 PM ET), its opening and closing auctions and the
+# official close. Night trades are reported like other extended-hours trades: they add to the day's volume but do
+# not set its official high, low, last or close. The consolidated tape's trade date now rolls at 9:00 PM ET, so a
+# data source can show a bar dated tomorrow hours before tomorrow's open (data.drop_unfinished_bars).
+# The first regular session that follows a night session is Monday Dec 7, 2026. If the launch date moves, change
+# this one date: the learning review's overnight watch (learnlog.overnight_watch) splits its record on it.
+NIGHT_SESSION_FIRST_DAY = dt.date(2026, 12, 7)
+
 HOLIDAY_NAMES = {
     "2026-11-26": "Thanksgiving Day", "2026-12-25": "Christmas Day",
     "2027-01-01": "New Year's Day", "2027-01-18": "Martin Luther King Jr. Day", "2027-02-15": "Presidents Day",
@@ -138,6 +148,11 @@ def session_times_pt(day):
     open_et = dt.datetime.combine(day, dt.time(9, 30), ET)
     close_et = dt.datetime.combine(day, dt.time(13 if is_early_close(day) else 16, 0), ET)
     return open_et.astimezone(PT), close_et.astimezone(PT)
+
+
+def night_session_live(day=None) -> bool:
+    """True from the first regular session that follows an exchange night session."""
+    return _d(day or now_pt().date()) >= NIGHT_SESSION_FIRST_DAY
 
 
 def now_pt() -> dt.datetime:

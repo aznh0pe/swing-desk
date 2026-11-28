@@ -369,6 +369,107 @@ APLUS_GAP = 0.10        # this far under the tested A+ win rate puts A+ on watch
 WATCH_KEEP_DAYS = 75    # watchlist ids remembered this long, so each paper result counts once
 
 
+# ----------------------------------------------------------------------------- overnight ("23/5") trading watch
+# From Dec 6, 2026 US exchanges trade a night session (9 PM to 4 AM ET). The strategies' rules are built on
+# regular-session daily bars and the official open and close, none of which change, so nothing is re-tuned on day
+# one. What could drift is how the open behaves once prices adjust all night: the size of the opening gap, whether
+# a gap down still gets bought back during the day, and how far under the open the day's low sits (which is what
+# fills the desk's limit orders). Nobody knows yet, so the daily review measures it: the same three readings for
+# the 120 sessions before the launch and for every session since, in units of each ticker's own average range so
+# a calmer or wilder market does not pass for a change in behaviour, beside the desk's own fills and results.
+# It flags a shift for review after 20 sessions; it never changes a rule by itself.
+NIGHT_BASE_SESSIONS, NIGHT_MIN_SESSIONS = 120, 20
+NIGHT_SHIFT = {"gap_atr": 0.25, "open_to_low_atr": 0.20, "dip_bounce": 0.08, "fill_rate": 0.15}
+
+
+def _open_stats(ind: dict, rows) -> dict | None:
+    """Opening behaviour over the given sessions (boolean mask on the bars' index), across every ticker."""
+    import pandas as pd
+    n = int(pd.Series(rows).sum())
+    if n < 1:
+        return None
+    O, C, L, A = ind["open"], ind["close"], ind["low"], ind["atr10"].shift(1)
+    A = A.where(A > 0)
+    gap = (O - C.shift(1)) / A
+    depth = (O - L) / A
+    g, d = gap.loc[rows], depth.loc[rows]
+    dips = g <= -0.5
+    up = (C.loc[rows] > O.loc[rows]).where(dips)
+    nd = int(dips.sum().sum())
+    return {"sessions": n,
+            "gap_atr": round(float(g.abs().median(axis=1).mean()), 3),
+            "open_to_low_atr": round(float(d.median(axis=1).mean()), 3),
+            "dip_bounce": round(float(up.sum().sum() / nd), 3) if nd >= 50 else None, "dip_days": nd}
+
+
+def _desk_stats(pairs: list) -> dict:
+    """The desk's own orders and results for (alert, shadow outcome) pairs."""
+    lim = [(a, s) for a, s in pairs if a.get("entry_kind") != "close"
+           and not str(a.get("order", "")).lower().startswith("buy near the close")
+           and s.get("status") in ("closed", "open", "unfilled")]
+    filled = [(a, s) for a, s in lim if s.get("status") != "unfilled"]
+    at_open = sum(1 for a, s in filled if s.get("fill") is not None and a.get("entry") is not None
+                  and float(s["fill"]) < float(a["entry"]) - 1e-9)
+    ap = [s for a, s in pairs if grade_of(a) == "aplus" and s.get("status") == "closed"]
+    wins = sum(1 for s in ap if float(s["exit"]) > float(s["fill"]))
+    return {"limit_orders": len(lim), "limit_filled": len(filled),
+            "fill_rate": round(len(filled) / len(lim), 3) if lim else None, "filled_at_open": at_open,
+            "aplus_graded": len(ap), "aplus_wins": wins,
+            "aplus_win_rate": round(wins / len(ap), 3) if ap else None}
+
+
+def overnight_watch(ind: dict, alerts: list, shadow: list, start=None) -> dict:
+    """Opening behaviour and the desk's results before and since overnight trading began (see the note above)."""
+    import pandas as pd
+    from . import calendar as cal
+    start = pd.Timestamp(start or cal.NIGHT_SESSION_FIRST_DAY)
+    idx = ind["close"].index
+    pre, post = idx < start, idx >= start
+    base = pre.copy()
+    if pre.sum() > NIGHT_BASE_SESSIONS:
+        base[: int(pre.sum()) - NIGHT_BASE_SESSIONS] = False
+    pairs = list(zip(alerts, shadow))
+    key = start.date().isoformat()
+    out = {"start": key, "sessions_since": int(post.sum()), "before": _open_stats(ind, base),
+           "since": _open_stats(ind, post),
+           "desk": {"before": _desk_stats([p for p in pairs if str(p[0].get("valid_for", "")) < key]),
+                    "since": _desk_stats([p for p in pairs if str(p[0].get("valid_for", "")) >= key])},
+           "flags": [], "line": None}
+    b, s, n = out["before"], out["since"], out["sessions_since"]
+    if not n or not b or not s:
+        return out
+    pct = lambda x: "n/a" if x is None else f"{100 * x:.0f}%"
+    line = (f"Overnight (23/5) trading watch, {n} session{'s' if n != 1 else ''} in: the typical opening gap is "
+            f"{s['gap_atr']:.2f} of a day's average range ({b['gap_atr']:.2f} in the {b['sessions']} sessions before), "
+            f"{pct(s['dip_bounce'])} of gap-down days closed above their open ({pct(b['dip_bounce'])} before), and the "
+            f"day's low sat {s['open_to_low_atr']:.2f} of that range under the open ({b['open_to_low_atr']:.2f} before).")
+    ds, db = out["desk"]["since"], out["desk"]["before"]
+    if ds["limit_orders"]:
+        line += (f" Limit orders since: {ds['limit_filled']} of {ds['limit_orders']} filled"
+                 + (f" ({pct(db['fill_rate'])} before)" if db["limit_orders"] else "") + ".")
+    if ds["aplus_graded"]:
+        line += f" A+ setups graded since: {ds['aplus_wins']} of {ds['aplus_graded']} won."
+    if n < NIGHT_MIN_SESSIONS:
+        line += f" Too early to judge: {NIGHT_MIN_SESSIONS} sessions are needed."
+    else:
+        fl = out["flags"]
+        for k, what in (("gap_atr", "opening gaps are"), ("open_to_low_atr", "the dip under the open is")):
+            if b[k] and abs(s[k] / b[k] - 1) >= NIGHT_SHIFT[k]:
+                fl.append(f"{what} {'larger' if s[k] > b[k] else 'smaller'} ({b[k]:.2f} to {s[k]:.2f})")
+        if s["dip_bounce"] is not None and b["dip_bounce"] is not None \
+                and abs(s["dip_bounce"] - b["dip_bounce"]) >= NIGHT_SHIFT["dip_bounce"]:
+            fl.append(f"gap-down days are bought back {'more' if s['dip_bounce'] > b['dip_bounce'] else 'less'} often "
+                      f"({pct(b['dip_bounce'])} to {pct(s['dip_bounce'])})")
+        if ds["limit_orders"] >= 30 and db["limit_orders"] >= 30 \
+                and abs(ds["fill_rate"] - db["fill_rate"]) >= NIGHT_SHIFT["fill_rate"]:
+            fl.append(f"limit orders fill {'more' if ds['fill_rate'] > db['fill_rate'] else 'less'} often "
+                      f"({pct(db['fill_rate'])} to {pct(ds['fill_rate'])})")
+        line += (" Shift to review in the Swing Desk chat before any rule changes: " + "; ".join(fl) + "."
+                 if fl else " No shift worth acting on.")
+    out["line"] = line
+    return out
+
+
 def grade_of(doc) -> str:
     d = doc or {}
     if d.get("grade_kind") in GRADES:

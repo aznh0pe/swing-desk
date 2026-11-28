@@ -20,10 +20,28 @@ def _build(tmp_path):
     return {p.stem: p.read_text() for p in tmp_path.glob("*.md")}
 
 
+HOLIDAY_LIST = re.compile(r"(US market holidays: )(.*?)(, end with)", re.S)
+
+
+def _upcoming_holidays():
+    import datetime as dt
+    sys.path.insert(0, str(ROOT))
+    from engine import calendar as cal
+    today = dt.date.today().isoformat()
+    return [dt.date.fromisoformat(d).strftime("%a %b %-d %Y") for d in sorted(cal.HOLIDAYS) if d >= today]
+
+
 def test_generated_prompts_are_current(tmp_path):
+    """The saved prompts equal a fresh build. The backups' holiday list starts at the build day, so a holiday that
+    has passed since the last build is not a difference (Nov 28, 2026: this test failed the day after
+    Thanksgiving with nothing changed); the saved list must still name every holiday that is still ahead."""
     fresh = _build(tmp_path)
     for name, text in fresh.items():
-        assert (ROOT / "ops" / "generated" / f"{name}.md").read_text() == text, f"ops/generated/{name}.md is out of date"
+        saved = (ROOT / "ops" / "generated" / f"{name}.md").read_text()
+        assert HOLIDAY_LIST.sub(r"\1...\3", saved) == HOLIDAY_LIST.sub(r"\1...\3", text), f"ops/generated/{name}.md is out of date"
+        for m in HOLIDAY_LIST.finditer(saved):
+            missing = [h for h in _upcoming_holidays() if h not in m.group(2)]
+            assert not missing, f"ops/generated/{name}.md does not list {missing}: rebuild and update the task"
 
 
 def test_backups_embed_their_task_and_point_at_it(tmp_path):

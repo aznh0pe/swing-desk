@@ -886,6 +886,10 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
     universe = D.load_universe(data_dir)
     earnings = D.load_earnings(data_dir)
     w = D.load_daily(data_dir)
+    w, early = D.drop_unfinished_bars(w, cal.last_completed_session(now))
+    if early:
+        notes.append(f"The data feed carried a daily bar dated {', '.join(early)} before that session had finished; "
+                     "it was left out (a day's bar counts once its regular session is over).")
     partial = False
     if mode == "preclose":
         intra = D.load_intraday(data_dir)
@@ -1208,6 +1212,14 @@ PICK_RULE = ("Top picks: best score first, at most 2 per sector (your open posit
              "8 at most. Place #1-#3 first: on crowded days since 2008 the first three won most often and earned "
              "the most; the rest are next in line.")
 OPTIONAL_HEAD = "=== OPTIONAL REMAINING A+ SETUPS"
+# Nov 28, 2026, ahead of overnight ("23/5") trading on Dec 6: every fill, stop and target in the tested record is a
+# regular-session price, and the pre-market check can only cancel an order that has not filled yet. An order left
+# active in extended hours or overnight can fill on a thin market before that check runs, and a stop can be set off
+# by a single far-off overnight print. Said once per email and once on the dashboard, not on every order line.
+SESSION_RULE = ("Regular hours only: place every buy, stop and target as a regular-session order and leave "
+                "extended-hours and overnight (24-hour) trading switched off for them. The tested fills, stops and "
+                "targets are regular-session prices, overnight markets are thin, and the pre-market check can only "
+                "cancel an order that hasn't already filled.")
 
 
 def feature_block(sector, strategy, n_featured: int, held_sec: dict, feat_sec: dict, feat_strat: dict,
@@ -1725,6 +1737,7 @@ def make_digest(scan, entries, positions, near, pm_checks, week_aplus, P, now, f
                      "Attach the stop and target as a bracket once filled."
                      if scan["mode"] == "preclose" else
                      "Place each as a DAY limit order before the 6:30 AM PT open; attach the stop and target as a bracket once filled.")
+        lines.append(SESSION_RULE)
         if extra or len(featured) > PLACE_FIRST:
             lines.append(PICK_RULE + (f" The other {len(extra)} A+ setup{'s' if len(extra) != 1 else ''} tonight "
                                       f"{'are' if len(extra) != 1 else 'is'} optional and listed after these." if extra else ""))

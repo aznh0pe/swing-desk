@@ -315,6 +315,36 @@ def append_partial_bar(wide: dict, intra: pd.DataFrame | None) -> tuple[dict, bo
     return out, True
 
 
+def drop_unfinished_bars(wide: dict, last_done) -> tuple[dict, list[str]]:
+    """Leave out daily bars dated after the last finished regular session.
+
+    A day's bar counts only once its regular session is over (the pre-close scan adds today's partial bar itself,
+    from the intraday snapshot). From Dec 6, 2026 the consolidated tape's trade date rolls at 9:00 PM ET, when the
+    night session opens, so a source may carry a bar dated tomorrow, or today before the open, that holds
+    night-session prices rather than a day's range. The feed drops such bars when it fetches (pipeline/fetch_data.py);
+    this is the same guard on read, so a bad file can cost a note, never a wrong indicator."""
+    idx = wide["close"].index
+    cut = pd.Timestamp(last_done)
+    late = idx[idx > cut]
+    if not len(late):
+        return wide, []
+    return {k: v.loc[v.index <= cut] for k, v in wide.items()}, [str(pd.Timestamp(d).date()) for d in late]
+
+
+def session_check_note(meta: dict, last_bar) -> str | None:
+    """The feed compares each final daily bar with the regular session's own 5-minute bars for a sample of the most
+    traded tickers (pipeline/fetch_data.py session_check). A mismatch means the source's daily bars have started to
+    include prices from outside the regular session."""
+    sc = (meta or {}).get("session_check") or {}
+    if sc.get("status") != "mismatch" or str(sc.get("day")) != str(last_bar):
+        return None
+    fl = sc.get("flagged") or []
+    return (f"Bar check: for {len(fl)} of {sc.get('checked')} of the most traded tickers ({', '.join(fl[:6])}"
+            f"{'...' if len(fl) > 6 else ''}) the daily high or low for {sc.get('day')} lies outside the regular "
+            "session's own range, so the feed's daily bars may include extended-hours or overnight prices. Check "
+            "prices in your broker before acting, and tell Claude in the Swing Desk chat.")
+
+
 # --------------------------------------------------------------------------- health
 
 def data_health(wide: dict, meta: dict, mode: str, now=None) -> dict:
@@ -330,6 +360,10 @@ def data_health(wide: dict, meta: dict, mode: str, now=None) -> dict:
     if coverage < 0.85:
         status = "degraded" if status == "ok" else status
         notes.append(f"Only {coverage:.0%} of tickers have a bar for {last}.")
+    sc_note = session_check_note(meta, last)
+    if sc_note:
+        status = "degraded" if status == "ok" else status
+        notes.append(sc_note)
     gen = meta.get("generated_utc")
     if gen:
         try:

@@ -2226,6 +2226,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     from .scan import load_params, _write
     P = load_params(state, None)
     w = D.load_daily(data_dir)
+    w, _early = D.drop_unfinished_bars(w, cal.last_completed_session(now))  # a bar counts once its session is over
     ind = I.compute({k: v.iloc[-400:] for k, v in w.items()}, D.load_universe(data_dir))
     alerts = [v["doc"] for v in state["alerts"].values() if v["doc"].get("type") == "entry"]
     shadow = [shadow_outcome(a, ind) for a in alerts]
@@ -2428,6 +2429,13 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     pl = pick_scorecard_line(picks)
     if pl:
         insights.append(pl)
+    night = None
+    try:  # measurement only: a failure here must never cost a review
+        night = LL.overnight_watch(ind, alerts, shadow)
+        if night.get("line"):
+            insights.append(night["line"])
+    except Exception as ex:
+        night = {"error": repr(ex)[:200]}
     port = LL.portfolio_stats(alerts, shadow, trades, ledger, now.date().isoformat(), P, fill_rates)
     port["updated_at"] = now.isoformat(timespec="seconds")
     insights += [f"Portfolio: {x}" for x in port.get("lessons", [])]
@@ -2436,7 +2444,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                "shadow": agg(sh), "live": agg(closed), "by_strategy": by, "worked": worked,
                "didnt_work": didnt, "by_grade": journal_grades, "grade_rules": grade_rules,
                "market_condition": cond_today, "by_condition": by_cond, "all_weather_live": aw_live,
-               "by_pick": picks,
+               "by_pick": picks, "overnight_watch": night,
                "insights": insights or ["No statistically meaningful drift yet."],
                "changes": changes or ["No parameter changes today."], "params_version": P.get("version")}
     try:  # the list the scans cover, checked every day: size by tier, today's additions and removals, its source
