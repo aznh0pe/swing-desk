@@ -193,35 +193,68 @@ def _five_minute(day, tickers, hi=101.0, lo=99.0, night=None):
     return pd.DataFrame(rows)
 
 
+def _day_rows(tk, high=101.0, low=99.0, close=100.0):
+    return pd.DataFrame([{"ticker": t, "high": high, "low": low, "close": close} for t in tk])
+
+
 def test_bar_check_passes_when_the_daily_range_is_the_regular_session_range():
     tk = F.CHECK_TICKERS[:12]
-    daily = pd.DataFrame([{"ticker": t, "high": 101.0, "low": 99.0} for t in tk])
-    res = F.compare_with_session(daily, _five_minute("2026-12-07", tk, night=92.0), dt.time(16, 0))
-    assert res == {"checked": 12, "flagged": [], "status": "ok"}       # the 3 AM print is outside the session and ignored
+    res = F.compare_with_session(_day_rows(tk), _five_minute("2026-12-07", tk, night=92.0), dt.time(16, 0))
+    assert res == {"checked": 12, "flagged": [], "worst_pct": 0.0, "status": "ok"}   # the 3 AM print is not the session
 
 
 def test_bar_check_flags_daily_bars_that_carry_night_prices():
-    tk = F.CHECK_TICKERS[:12]
-    # for 4 of the 12 the daily low is a night print 7% under the regular session's low
-    daily = pd.DataFrame([{"ticker": t, "high": 101.0, "low": 92.0 if i < 4 else 99.0} for i, t in enumerate(tk)])
+    tk = F.CHECK_TICKERS[:24]
+    daily = _day_rows(tk)
+    daily.loc[:6, "low"] = 92.0                       # for 7 of the 24 the daily low is a night print 7% under the session's
     res = F.compare_with_session(daily, _five_minute("2026-12-07", tk), dt.time(16, 0))
-    assert res["status"] == "mismatch" and res["checked"] == 12 and res["flagged"] == sorted(tk[:4])
+    assert res["status"] == "mismatch" and res["checked"] == 24 and res["flagged"] == sorted(tk[:7])
+    assert res["worst_pct"] == 7.07
 
 
-def test_bar_check_tolerates_small_differences_and_a_stray_ticker():
-    tk = F.CHECK_TICKERS[:12]
-    daily = pd.DataFrame([{"ticker": t, "high": 101.2, "low": 98.9} for t in tk])      # within 0.4%: auction prints, rounding
+def test_bar_check_takes_a_pattern_not_the_few_stray_tickers_an_ordinary_day_has():
+    """The first real baseline (20 sessions to Nov 27, 2026, 26 tickers) flagged up to 5 a day before the dividend
+    fix and never more than a handful that were real differences between the two sources."""
+    tk = F.CHECK_TICKERS[:26]
+    daily = _day_rows(tk, high=101.2, low=98.9)                         # within 0.4%: auction prints, rounding
     assert F.compare_with_session(daily, _five_minute("2026-12-07", tk), dt.time(16, 0))["status"] == "ok"
-    daily.loc[0, "low"] = 90.0                                                           # one bad ticker is not a pattern
+    daily.loc[:5, "low"] = 90.0                                         # six stray tickers of 26: still not a pattern
     res = F.compare_with_session(daily, _five_minute("2026-12-07", tk), dt.time(16, 0))
-    assert res["status"] == "ok" and res["flagged"] == [tk[0]]
+    assert res["status"] == "ok" and len(res["flagged"]) == 6
+    daily.loc[:6, "low"] = 90.0                                         # seven of 26 (a quarter) is
+    assert F.compare_with_session(daily, _five_minute("2026-12-07", tk), dt.time(16, 0))["status"] == "mismatch"
+    assert (F.CHECK_MIN_FLAGGED, F.CHECK_SHARE, F.CHECK_TOL) == (6, 0.25, 0.004)
+
+
+def test_bar_check_is_not_fooled_by_dividend_adjusted_daily_bars():
+    """Daily bars are adjusted for dividends, 5-minute bars are not. A day before an ex-dividend date sits lower in
+    the daily file by the dividend (here 1%), on every price alike: that is not a range that carries night prices."""
+    tk = F.CHECK_TICKERS[:12]
+    adj = _day_rows(tk, high=101.0 * 0.99, low=99.0 * 0.99, close=100.0 * 0.99)
+    raw = pd.DataFrame([{"ticker": t, "close": 100.0} for t in tk])
+    bars = _five_minute("2026-11-10", tk)
+    assert F.compare_with_session(adj, bars, dt.time(16, 0), raw) == {"checked": 12, "flagged": [], "worst_pct": 0.0, "status": "ok"}
+    assert F.compare_with_session(adj, bars, dt.time(16, 0))["status"] == "mismatch"     # what the first baseline saw
+    # ...while an adjusted bar that also carries a night low is still caught
+    adj["low"] = 93.0 * 0.99
+    assert F.compare_with_session(adj, bars, dt.time(16, 0), raw)["status"] == "mismatch"
+
+
+def test_bar_check_allows_the_closing_auction_but_not_a_night_print_as_the_close():
+    tk = F.CHECK_TICKERS[:12]
+    bars = _five_minute("2026-12-07", tk)                               # the session's last price is 100
+    auction = _day_rows(tk, close=100.5)                                # official close half a percent away: an auction
+    assert F.compare_with_session(auction, bars, dt.time(16, 0))["status"] == "ok"
+    night = _day_rows(tk, close=98.0)                                   # 2% away: not the session's close
+    res = F.compare_with_session(night, bars, dt.time(16, 0))
+    assert res["status"] == "mismatch" and len(res["flagged"]) == 12 and (F.CHECK_TOL_CLOSE, F.CHECK_TOL) == (0.0075, 0.004)
 
 
 def test_bar_check_says_unknown_rather_than_ok_on_thin_evidence():
     tk = F.CHECK_TICKERS[:5]
-    daily = pd.DataFrame([{"ticker": t, "high": 101.0, "low": 99.0} for t in tk])
-    assert F.compare_with_session(daily, _five_minute("2026-12-07", tk), dt.time(16, 0))["status"] == "unknown"
-    assert F.compare_with_session(daily, pd.DataFrame(), dt.time(16, 0)) == {"checked": 0, "flagged": [], "status": "unknown"}
+    assert F.compare_with_session(_day_rows(tk), _five_minute("2026-12-07", tk), dt.time(16, 0))["status"] == "unknown"
+    assert F.compare_with_session(_day_rows(tk), pd.DataFrame(), dt.time(16, 0)) == {"checked": 0, "flagged": [], "worst_pct": 0.0,
+                                                                                    "status": "unknown"}
 
 
 def test_bar_check_respects_a_half_day_close():
@@ -229,16 +262,19 @@ def test_bar_check_respects_a_half_day_close():
     bars = _five_minute("2026-12-24", tk)
     late = bars["date"].dt.time >= dt.time(13, 0)
     bars.loc[late, "low"] = 90.0                                        # prints after the 1 PM close are not the session
-    daily = pd.DataFrame([{"ticker": t, "high": 101.0, "low": 99.0} for t in tk])
-    assert F.compare_with_session(daily, bars, dt.time(13, 0))["status"] == "ok"
+    assert F.compare_with_session(_day_rows(tk), bars, dt.time(13, 0))["status"] == "ok"
 
 
-def _fake_yahoo(monkeypatch, bars=None, fail=False):
-    """yfinance stand-in: _long_from_yf is bypassed, so `bars` is already the long 5-minute table."""
+def _fake_yahoo(monkeypatch, bars=None, fail=False, raw_daily=None):
+    """yfinance stand-in: _long_from_yf is bypassed, so `bars` is already the long 5-minute table and `raw_daily`
+    the long table of unadjusted daily bars (empty if not given)."""
     import types
     def download(*a, **k):
         if fail:
             raise RuntimeError("yahoo down")
+        assert k.get("auto_adjust") is False
+        if k.get("interval") == "1d":
+            return raw_daily if raw_daily is not None else pd.DataFrame()
         assert k.get("prepost") is False and k.get("interval") == "5m"
         return bars
     monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=download))
@@ -260,19 +296,19 @@ def test_bar_check_keeps_a_history_and_reports_the_newest_day(monkeypatch):
     days = ["2026-12-03", "2026-12-04", "2026-12-07"]
     bars = pd.concat([_five_minute(d, tk) for d in days], ignore_index=True)
     daily = _daily_rows(days, tickers=tk)                                   # high 101, low 99: the session's own range
-    night = (daily["date"] == pd.Timestamp("2026-12-07")) & daily["ticker"].isin(tk[:5])
-    daily.loc[night, "low"] = 93.0                                          # Monday: five bars carry a night low
+    night = (daily["date"] == pd.Timestamp("2026-12-07")) & daily["ticker"].isin(tk[:7])
+    daily.loc[night, "low"] = 93.0                                          # Monday: seven bars carry a night low
     _fake_yahoo(monkeypatch, bars)
     meta = {"session_check_history": [{"day": "2026-12-02", "checked": 12, "flagged": [], "status": "ok"}]}
     F.session_check(daily, list(F.CHECK_TICKERS), meta, days, period="1mo")
     assert [h["day"] for h in meta["session_check_history"]] == ["2026-12-02"] + days
     assert [h["status"] for h in meta["session_check_history"]] == ["ok", "ok", "ok", "mismatch"]
-    assert meta["session_check"]["day"] == "2026-12-07" and meta["session_check"]["flagged"] == sorted(tk[:5])
+    assert meta["session_check"]["day"] == "2026-12-07" and meta["session_check"]["flagged"] == sorted(tk[:7])
     # a later single-day run adds to the same history and never grows it past the cap
     bars2 = _five_minute("2026-12-08", tk)
     _fake_yahoo(monkeypatch, bars2)
     F.session_check(_daily_rows(["2026-12-08"], tickers=tk), list(F.CHECK_TICKERS), meta, dt.date(2026, 12, 8))
-    assert meta["session_check"] == {"day": "2026-12-08", "checked": 12, "flagged": [], "status": "ok"}
+    assert meta["session_check"] == {"day": "2026-12-08", "checked": 12, "flagged": [], "worst_pct": 0.0, "status": "ok"}
     assert len(meta["session_check_history"]) == 5 and F.CHECK_HISTORY >= 20
 
 
@@ -284,6 +320,21 @@ def test_bar_check_uses_the_half_day_close(monkeypatch):
     meta = {}
     F.session_check(_daily_rows(["2026-12-24"], tickers=tk), list(F.CHECK_TICKERS), meta, dt.date(2026, 12, 24))
     assert meta["session_check"]["status"] == "ok"
+
+
+def test_session_check_undoes_the_dividend_adjustment_with_the_days_unadjusted_close(monkeypatch):
+    tk = F.CHECK_TICKERS[:12]
+    days = ["2026-11-10", "2026-11-11"]
+    bars = pd.concat([_five_minute(d, tk) for d in days], ignore_index=True)
+    raw = _daily_rows(days, tickers=tk)
+    raw["close"] = 100.0
+    file_rows = raw.copy()
+    file_rows[["open", "high", "low", "close"]] = file_rows[["open", "high", "low", "close"]] * 0.985    # a 1.5% dividend since
+    _fake_yahoo(monkeypatch, bars, raw_daily=raw)
+    meta = {}
+    F.session_check(file_rows, list(F.CHECK_TICKERS), meta, days, period="1mo")
+    assert [h["status"] for h in meta["session_check_history"]] == ["ok", "ok"]
+    assert all(h["flagged"] == [] for h in meta["session_check_history"])
 
 
 def test_bar_check_runs_with_the_final_bars_on_every_push_and_on_demand():

@@ -162,8 +162,10 @@ def _clean(df: pd.DataFrame) -> pd.DataFrame:
 REGULAR_OPEN = dt.time(9, 30)
 CHECK_TICKERS = ["SPY", "QQQ", "IWM", "DIA", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "AVGO",
                  "JPM", "XOM", "UNH", "LLY", "COST", "NFLX", "PLTR", "XLF", "XLE", "XLK", "SMH", "TLT", "GLD"]
-CHECK_TOL = 0.004        # a daily high or low this far outside the regular session's 5-minute range is a mismatch
-CHECK_MIN_FLAGGED = 3    # ...and it takes this many tickers (and a fifth of those checked) to call it
+CHECK_TOL = 0.004        # a daily high or low this far outside the regular session's 5-minute range is flagged
+CHECK_MIN_FLAGGED = 6    # it takes this many flagged tickers, and this share of those checked, to call a mismatch:
+CHECK_SHARE = 0.25       # ordinary days flag a few (see meta.json session_check_history for the baseline)
+CHECK_TOL_CLOSE = 0.0075 # the official close comes from the closing auction, the 5-minute bars end just before it
 
 
 def _started_bars(df: pd.DataFrame, now_et: dt.datetime) -> pd.DataFrame:
@@ -178,26 +180,44 @@ def _started_bars(df: pd.DataFrame, now_et: dt.datetime) -> pd.DataFrame:
     return df[keep]
 
 
-def compare_with_session(daily_today: pd.DataFrame, bars: pd.DataFrame, close_t: dt.time) -> dict:
-    """daily_today: one row per ticker (high, low) for the day; bars: that day's 5-minute bars (naive ET).
-    Returns {"checked", "flagged", "status"}: which tickers' daily range lies outside the regular session's own."""
-    flagged, checked = [], 0
+def compare_with_session(daily_today: pd.DataFrame, bars: pd.DataFrame, close_t: dt.time,
+                         raw_today: pd.DataFrame | None = None) -> dict:
+    """daily_today: the file's row per ticker (high, low, close) for the day; bars: that day's 5-minute bars (naive
+    ET); raw_today: the same day's daily closes without dividend adjustment (ticker, close).
+    Returns {"checked", "flagged", "worst_pct", "status"}: the tickers whose daily bar does not fit the regular
+    session: a high or low outside the session's own range, or a close that is not the session's last price.
+
+    The daily file is adjusted for dividends and the 5-minute bars are not, so a stock that has since gone
+    ex-dividend sits a fraction of a percent lower in the file on every earlier day (Nov 28, 2026: COST and XOM were
+    flagged on most days of the first baseline for exactly that). The file's bar is put back on the traded scale
+    first, with file close / unadjusted close for that day (exactly 1 when nothing was adjusted)."""
+    flagged, checked, worst = [], 0, 0.0
     if not bars.empty:
         t = bars["date"].dt.time
         bars = bars[(t >= REGULAR_OPEN) & (t < close_t)]
     day = daily_today.set_index("ticker")
+    raw = raw_today.set_index("ticker")["close"] if raw_today is not None and not raw_today.empty else {}
     for tk, g in (bars.groupby("ticker") if not bars.empty else []):
         if tk not in day.index or len(g) < 12:
             continue
+        g = g.sort_values("date")
+        hi, lo, last = float(g["high"].max()), float(g["low"].min()), float(g["close"].iloc[-1])
+        dh, dl = float(day.at[tk, "high"]), float(day.at[tk, "low"])
+        dc = float(day.at[tk, "close"]) if "close" in day.columns else float("nan")
+        rc = float(raw[tk]) if tk in raw else float("nan")
+        k = dc / rc if (rc == rc and rc > 0 and dc == dc and dc > 0) else 1.0      # the dividend adjustment, if any
         checked += 1
-        hi, lo = float(g["high"].max()), float(g["low"].min())
-        if float(day.at[tk, "high"]) > hi * (1 + CHECK_TOL) or float(day.at[tk, "low"]) < lo * (1 - CHECK_TOL):
+        over = max(dh / k / hi - 1, 1 - dl / k / lo)
+        if dc == dc and dc > 0 and last > 0:
+            over = max(over, (abs(dc / k / last - 1) - (CHECK_TOL_CLOSE - CHECK_TOL)))   # the close gets a wider allowance
+        if over > CHECK_TOL:
             flagged.append(tk)
+            worst = max(worst, over)
     if checked < 8:
         status = "unknown"
     else:
-        status = "mismatch" if len(flagged) >= max(CHECK_MIN_FLAGGED, checked / 5) else "ok"
-    return {"checked": checked, "flagged": sorted(flagged)[:12], "status": status}
+        status = "mismatch" if len(flagged) >= max(CHECK_MIN_FLAGGED, checked * CHECK_SHARE) else "ok"
+    return {"checked": checked, "flagged": sorted(flagged)[:12], "worst_pct": round(100 * worst, 2), "status": status}
 
 
 CHECK_HISTORY = 40       # sessions of results kept in meta["session_check_history"]
@@ -225,15 +245,23 @@ def session_check(daily: pd.DataFrame, tickers: list[str], meta: dict, days, per
                           progress=False, auto_adjust=False, timeout=30)
         bars = _long_from_yf(raw, sample)
         bar_day = bars["date"].dt.normalize() if not bars.empty else None
+        try:  # the same days' daily closes without dividend adjustment (see compare_with_session)
+            unadj = _long_from_yf(yf.download(sample, period=period, interval="1d", group_by="ticker", threads=True,
+                                              progress=False, auto_adjust=False, timeout=30), sample)
+            unadj_day = unadj["date"].dt.normalize() if not unadj.empty else None
+        except Exception as e:
+            errors.append(f"session check (unadjusted closes): {e!r}"[:160])
+            unadj, unadj_day = pd.DataFrame(), None
         hist = {h["day"]: h for h in meta.get("session_check_history") or [] if isinstance(h, dict) and h.get("day")}
         res = None
         for day in days:
             d = daily[(dd == day) & (daily["ticker"].isin(sample))]
             if d.empty:
                 continue
-            res = compare_with_session(d, bars[bar_day == day] if bar_day is not None else bars, _close_time(day))
+            res = compare_with_session(d, bars[bar_day == day] if bar_day is not None else bars, _close_time(day),
+                                       unadj[unadj_day == day] if unadj_day is not None else None)
             key = str(day.date())
-            hist[key] = {"day": key, "checked": res["checked"], "flagged": res["flagged"], "status": res["status"]}
+            hist[key] = {"day": key, **res}
             log(f"session check {key}: {res['status']}, {len(res['flagged'])} of {res['checked']} flagged {res['flagged']}")
         if res is not None:
             newest = max(hist)
