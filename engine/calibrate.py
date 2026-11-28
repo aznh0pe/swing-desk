@@ -2245,7 +2245,9 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     scans = [v["doc"] for v in (state.get("scans") or {}).values()]
     watch = LL.watch_from_scans(scans, alerts)
     wshadow = [shadow_outcome(a, ind) for a in watch]
-    stats = LL.stats_doc(prev_stats, alerts, shadow, closed_list, len(state["alerts"]) < 1000, now, watch, wshadow)
+    from . import export as EX
+    complete = EX.alerts_complete(state_dir, len(state["alerts"]))  # windowed by date: older months keep what was learned
+    stats = LL.stats_doc(prev_stats, alerts, shadow, closed_list, complete, now, watch, wshadow)
     by = {}
     changes, insights = [], []
     for name in P["strategies"]:
