@@ -109,6 +109,24 @@ def is_early_close(day) -> bool:
     return _d(day).isoformat() in EARLY_CLOSES
 
 
+# Half days whose early pre-close scan is scheduled (a one-off task at 9:20 AM PT, 40 minutes before the 10:00 AM PT
+# close; ids in ops/schedule.json). On a half day the regular 12:25 PM pre-close scan comes after the close, so
+# without the one-off there is no chance to act on a same-day exit. Keep the next two half days here and scheduled:
+# when one passes, schedule the one after and add its date. The post-close scan says so 45 days ahead if one is
+# missing (next_unscheduled_half_day), so this never depends on anyone remembering.
+HALF_DAY_SCANS = {"2026-12-24", "2027-11-26"}
+
+
+def next_unscheduled_half_day(day=None, within: int = 45):
+    """The first half day in the next `within` days with no early pre-close scan scheduled, or None."""
+    day = _d(day or now_pt().date())
+    for d in sorted(EARLY_CLOSES):
+        dd = dt.date.fromisoformat(d)
+        if day <= dd <= day + dt.timedelta(days=within) and d not in HALF_DAY_SCANS:
+            return dd
+    return None
+
+
 def next_trading_day(day, n: int = 1) -> dt.date:
     day = _d(day)
     count = 0

@@ -916,6 +916,12 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
     dup_note = D.duplicates_note(D.universe_items(data_dir)[1])  # handled on read (Nov 25: IBIT twice); said once
     if dup_note:
         notes.append(dup_note)
+    if mode == "postclose":  # once a day: a half day ahead that has no early pre-close scan scheduled
+        hd = cal.next_unscheduled_half_day(now.date())
+        if hd:
+            notes.append(f"Half day ahead with no early scan: the market closes at 10:00 AM PT on "
+                         f"{hd.strftime('%a %b')} {hd.day}, {hd.year}, and no 9:20 AM PT pre-close scan is scheduled for "
+                         "that day yet. Tell Claude in the Swing Desk chat so it gets scheduled.")
     # trim to what indicators need
     w = {k: v.iloc[-400:] for k, v in w.items()}
     ind = I.compute(w, universe)
