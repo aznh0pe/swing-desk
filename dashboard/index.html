@@ -2044,7 +2044,30 @@ document.addEventListener("pointerup", ptrUp, true); document.addEventListener("
   db.collection("research_results").orderBy("tested_at", "desc").limit(400).onSnapshot((s) => { S.results = list(s); rerender(); }, onErr("research results"));
   db.collection("journal").orderBy("date", "desc").limit(60).onSnapshot((s) => { S.journal = list(s); rerender(); }, onErr("journal"));
   db.doc("strategy/params").onSnapshot((d) => { S.params = d.exists ? d.data() : null; rerender(); }, onErr("strategy params"));
-  db.doc("strategy/backtest").onSnapshot((d) => { S.backtest = d.exists ? d.data() : null; rerender(); }, onErr("backtest"));
+  // Nov 28, 2026: the report can continue in detail documents (engine/bigdoc.py); the cards read the merged report
+  const btDetail = {}, btWatch = {};
+  let btHead = null;
+  const mergeBacktest = () => {
+    if (!btHead || !(btHead.detail_docs || []).length) { S.backtest = btHead; return; }
+    const full = { ...btHead };
+    for (const id of btHead.detail_docs) {
+      const d = btDetail[id];
+      if (!d || !d.data) continue;
+      for (const [k, v] of Object.entries(d.data)) {
+        if ((d.whole || []).includes(k)) { if (!(k in full)) full[k] = v; }
+        else if (v && typeof v === "object") full[k] = { ...v, ...(full[k] && typeof full[k] === "object" ? full[k] : {}) };
+      }
+    }
+    S.backtest = full;
+  };
+  db.doc("strategy/backtest").onSnapshot((d) => {
+    btHead = d.exists ? d.data() : null;
+    for (const id of (btHead && btHead.detail_docs) || []) {
+      if (btWatch[id]) continue;
+      btWatch[id] = db.doc("strategy/" + id).onSnapshot((dd) => { btDetail[id] = dd.exists ? dd.data() : null; mergeBacktest(); rerender(); }, onErr("backtest detail"));
+    }
+    mergeBacktest(); rerender();
+  }, onErr("backtest"));
 })();
 })();
 </script>

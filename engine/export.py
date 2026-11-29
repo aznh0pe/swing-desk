@@ -10,7 +10,9 @@ The rules here, so no export can outgrow a reply again:
     cursor each result returns is passed back until there is none, every page into the same out_dir;
   - the collections that grow every day (alerts, scans) are exported for a date window, never whole;
   - a sorted query is used only for a handful of documents (the newest few scans);
-  - a page that is still refused as too large is asked for again at half the size.
+  - a page that is still refused as too large is asked for again at half the size;
+  - a date filter is written the way the run's tool takes it, as a triple: "where": [["created_at", ">=", "2026-09-29"]]
+    (Nov 28, 2026: the first real run of a plan was refused the same filter written as an object).
 The task prompts only say "run export plan <task> and make every call it prints", so an export can change with an
 engine publish and no prompt rollout.
 """
@@ -72,7 +74,7 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
         call("list", c, {"limit": PAGE.get(c, DEFAULT_PAGE)}, f"{PAGING}; {HALVE}")
     if spec.get("alerts"):
         since = _since(today, ALERTS_DAYS)
-        call("query", "alerts", {"where": [{"field": "created_at", "op": ">=", "value": since}], "limit": PAGE["alerts"]},
+        call("query", "alerts", {"where": [["created_at", ">=", since]], "limit": PAGE["alerts"]},
              f"alerts created in the last {ALERTS_DAYS} days, {PAGING}; {HALVE}; {NO_WHERE}")
         marker["windows"]["alerts"] = {"field": "created_at", "since": since}
     if spec.get("newest_scans"):
@@ -81,27 +83,27 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
         marker["windows"]["scans"] = {"newest": NEWEST_SCANS}
     if spec.get("scans_days"):
         since = _since(today, spec["scans_days"])
-        call("query", "scans", {"where": [{"field": "started_at", "op": ">=", "value": since}], "limit": PAGE["scans"]},
+        call("query", "scans", {"where": [["started_at", ">=", since]], "limit": PAGE["scans"]},
              f"scans of the last {spec['scans_days']} days, {PAGING}; {HALVE}; {NO_WHERE}")
         marker["windows"]["scans"] = {"field": "started_at", "since": since}
     if spec.get("old_scans"):
         before = _since(today, spec["old_scans"])
-        call("query", "scans", {"where": [{"field": "started_at", "op": "<", "value": before}], "limit": PAGE["scans"]},
+        call("query", "scans", {"where": [["started_at", "<", before]], "limit": PAGE["scans"]},
              f"only the scans older than {spec['old_scans']} days, the ones housekeeping deletes, {PAGING}; {HALVE}; {NO_WHERE}")
         marker["windows"]["scans"] = {"field": "started_at", "before": before}
     if spec.get("journal_days"):
         since = _since(today, spec["journal_days"])
-        call("query", "journal", {"where": [{"field": "date", "op": ">=", "value": since}], "limit": PAGE["journal"]},
+        call("query", "journal", {"where": [["date", ">=", since]], "limit": PAGE["journal"]},
              f"journal entries of the last {spec['journal_days']} days, {PAGING}; {HALVE}; if the tool does not take a "
              "where filter, skip this call")
         marker["windows"]["journal"] = {"field": "date", "since": since}
     if spec.get("old_alerts") and (today - DESK_START).days > spec["old_alerts"]:   # nothing is that old before then
         before = _since(today, spec["old_alerts"])
-        call("query", "alerts", {"where": [{"field": "created_at", "op": "<", "value": before}], "limit": PAGE["alerts"]},
+        call("query", "alerts", {"where": [["created_at", "<", before]], "limit": PAGE["alerts"]},
              f"only the alerts older than {spec['old_alerts']} days, the ones housekeeping archives, {PAGING}; {HALVE}; "
              "if the tool does not take a where filter, skip this call")
         for m in archive_months(today):
-            call("query", "archive", {"where": [{"field": "month", "op": "==", "value": m}], "limit": PAGE["archive"]},
+            call("query", "archive", {"where": [["month", "==", m]], "limit": PAGE["archive"]},
                  f"the alert archive of {m}, {PAGING}; {HALVE}; if the tool does not take a where filter, skip this call")
         marker["windows"]["alerts"] = {"field": "created_at", "before": before}
         marker["archive_months"] = archive_months(today)

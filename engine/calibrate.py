@@ -1162,11 +1162,18 @@ def run_backtest(data_dir, out_dir, split="2022-01-01", strategies=None, log=pri
         curve = cv.iloc[::step].round(2).to_dict("records")
     bt_doc = {k: v for k, v in report.items()}
     bt_doc["equity_curve"] = curve
+    from . import bigdoc as BD   # one document holds 256 KB: the report's largest parts continue in detail documents
+    bt_doc, bt_details = BD.split(bt_doc, "backtest_detail_" + cal.now_pt().strftime("%Y%m%d-%H%M"))
     (out / "doc_backtest.json").write_text(json.dumps(bt_doc, default=str))
     (out / "doc_params.json").write_text(json.dumps({"params": P, "updated_at": P["updated"],
                                                      "changelog_entry": changes or ["Weekly recalibration: no material changes."]}, default=str))
     # re-tested research ideas: new (create-only) result documents
     rw = []
+    for d in bt_details:   # new documents every week (a fresh id), so they need no version
+        fp = out / "docs" / "strategy" / f"{d['id']}.json"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps(d, default=str))
+        rw.append({"op": "set", "collection": "strategy", "doc_id": d["id"], "file_path": str(fp.resolve())})
     for d in research_docs:
         fp = out / "docs" / "research_results" / f"{d['id']}.json"
         fp.parent.mkdir(parents=True, exist_ok=True)
@@ -2158,10 +2165,18 @@ def run_promote(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now
     P_new["updated"] = now.isoformat(timespec="seconds")
     (out / "doc_params.json").write_text(json.dumps({"params": P_new, "updated_at": now.isoformat(timespec="seconds"),
                                                      "changelog_entry": changes}, default=str))
-    bt_ = (load_collection(state_dir, "strategy").get("backtest") or {}).get("doc")
+    from . import bigdoc as BD
+    bt_, bt_head, bt_det = BD.load(load_collection(state_dir, "strategy"), "backtest")
     if bt_ and isinstance(bt_.get("strategies"), dict):  # the same document with the new cards added
         bt_ = copy.deepcopy(bt_)
         bt_["strategies"].update(cards)
+        bt_ = BD.resplit(bt_, bt_head, bt_det)   # this run can only save the main document
+        from . import storage as ST
+        for k in ("research_retests", "equity_curve", "conditions"):   # last resort until the weekly run splits it again
+            if ST.doc_bytes(bt_) <= ST.DOC_SAFE:
+                break
+            if bt_.pop(k, None) is not None:
+                bt_.setdefault("trimmed", []).append(k)
         bt_.setdefault("promotions", []).append({"at": now.isoformat(timespec="seconds"), "ids": list(cards), "changes": changes})
         (out / "doc_backtest.json").write_text(json.dumps(bt_, default=str))
     report["changes"] = changes
@@ -2420,7 +2435,8 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         didnt = []
     ledger = [v["doc"] for v in state["ledger"].values()]
     # the backtest's fill rate per strategy (how often its limit order fills), to compare your real fills with
-    bt_doc = ((state.get("strategy") or {}).get("backtest") or {}).get("doc") or {}
+    from . import bigdoc as BD
+    bt_doc = BD.load(state.get("strategy") or {}, "backtest")[0] or {}
     fill_rates = {}
     for name, rep in (bt_doc.get("strategies") or {}).items():
         fr = ((rep or {}).get("test_oos") or {}).get("fill_rate")

@@ -1,8 +1,9 @@
 {
- "fingerprint": "657cf0871d2d",
+ "fingerprint": "e0f854f1f550",
  "files": [
   "engine/__init__.py",
   "engine/backtest.py",
+  "engine/bigdoc.py",
   "engine/calendar.py",
   "engine/calibrate.py",
   "engine/data.py",
@@ -33,6 +34,7 @@
  "published": [
   "engine/__init__.py.txt",
   "engine/backtest.py.txt",
+  "engine/bigdoc.py.txt",
   "engine/calendar.py.txt",
   "engine/calibrate.py.txt",
   "engine/data.py.txt",

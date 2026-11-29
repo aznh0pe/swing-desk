@@ -33,6 +33,7 @@ from . import storage as ST
 RUNS_KEEP_DAYS = 3        # progress and receipt documents in collection runs
 KEEP_MIN_SCANS = 60       # whatever their age, the newest 60 scans the export saw are never deleted
 CHUNK = 25
+DETAIL_KEEP_DAYS = 3      # an unused detail document of the backtest report is kept this long, then deleted
 ARCHIVE_PART = 150_000    # bytes one archive document may reach before the month continues in the next part
 MAX_ALERT_DELETES = 400   # a run
 PART_ID = re.compile(r"^alerts-(\d{4}-\d{2})-(\d{2})$")
@@ -138,6 +139,15 @@ def deletes(hk_dir, state_dir=None, now=None) -> tuple[list, dict]:
             continue
         ops.append({"op": "delete", "collection": "runs", "doc_id": rid, "if_version": int(v["version"])})
         report["runs_deleted"] += 1
+    strat = PF.load_collection(state_dir, "strategy") if state_dir else {}
+    used = set(((strat.get("backtest") or {}).get("doc") or {}).get("detail_docs") or [])
+    day = (now.date() - dt.timedelta(days=DETAIL_KEEP_DAYS)).strftime("%Y%m%d")
+    report["details_deleted"] = 0
+    for did, v in sorted(strat.items()):   # last weeks' detail documents of the backtest report (engine.bigdoc)
+        m = re.match(r"^backtest_detail_(\d{8})-", did)
+        if m and strat.get("backtest") and did not in used and m.group(1) < day and v.get("version") is not None:
+            ops.append({"op": "delete", "collection": "strategy", "doc_id": did, "if_version": int(v["version"])})
+            report["details_deleted"] += 1
     return [ops[i:i + CHUNK] for i in range(0, len(ops), CHUNK)], report
 
 

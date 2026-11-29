@@ -188,11 +188,11 @@ def test_the_plan_asks_for_old_alerts_only_once_any_exist():
     assert not any('"alerts"' in c or '"archive"' in c for c in early)
     late, marker = EX.plan("housekeeping", URL, "/tmp/x", dt.date(2027, 4, 10))
     old = [c for c in late if 'collection "alerts"' in c]
-    assert len(old) == 1 and '{"field": "created_at", "op": "<", "value": "2026-12-11"}' in old[0] and '"limit": 100' in old[0]
-    assert [m for m in ("2026-12", "2026-11", "2026-10") if any(f'"value": "{m}"' in c and 'collection "archive"' in c for c in late)] \
+    assert len(old) == 1 and '[["created_at", "<", "2026-12-11"]]' in old[0] and '"limit": 100' in old[0]
+    assert [m for m in ("2026-12", "2026-11", "2026-10") if any(f'["month", "==", "{m}"]' in c and 'collection "archive"' in c for c in late)] \
         == ["2026-12", "2026-11", "2026-10"] == marker["archive_months"]
     learn = EX.plan("learning", URL, "/tmp/x", dt.date(2026, 12, 15))[0]
-    assert any('collection "journal"' in c and '"value": "2026-12-01"' in c for c in learn)
+    assert any('collection "journal"' in c and '["date", ">=", "2026-12-01"]' in c for c in learn)
 
 
 def test_an_old_alert_is_archived_first_and_deleted_only_once_its_row_is_read_back(tmp_path):
@@ -247,3 +247,86 @@ def test_a_month_continues_in_a_new_part_and_the_writes_pass_the_check(tmp_path,
     assert W.main(["check", str(tmp_path / "o" / "writes.json")]) == 0
     for s in sets:
         assert ST.doc_bytes(json.loads(pathlib.Path(s["file_path"]).read_text())) < ST.DOC_SAFE
+
+
+# ----------------------------------------------------------------------------- a report larger than one document
+
+def _report(n=40):
+    return {"id": "backtest", "generated": "2026-11-28", "split": "2022-01-01",
+            "strategies": {f"R_S{i:02d}": {"train": {"win_rate": 0.7 + i / 1000}, "yearly": "y" * 4000} for i in range(n)},
+            "equity_curve": [{"d": i, "v": 1.0} for i in range(900)], "grading": {"a": "g" * 6000}, "conditions": {"rule": "c" * 9000}}
+
+
+def test_a_report_over_the_budget_continues_in_detail_documents_and_reads_back_whole():
+    from engine import bigdoc as BD
+    rep = _report()
+    assert ST.doc_bytes(rep) > 190_000
+    head, details = BD.split(rep, "backtest_detail_20261205-1020")
+    assert ST.doc_bytes(head) <= BD.HEAD_BUDGET and head["detail_docs"] == [d["id"] for d in details] == ["backtest_detail_20261205-1020"]
+    assert all(ST.doc_bytes(d) < ST.DOC_SAFE for d in details) and head["generated"] == "2026-11-28"
+    assert BD.merge(head, {d["id"]: d for d in details}) == rep                      # nothing lost, nothing changed
+    small = _report(5)
+    assert BD.split(small, "x") == (small, []) and BD.merge(small, {}) == small      # a small report is left alone
+    huge = _report(120)                                                              # 500 KB: several detail documents
+    h2, d2 = BD.split(huge, "backtest_detail_x")
+    assert len(d2) >= 2 and all(ST.doc_bytes(d) < ST.DOC_SAFE for d in d2) and BD.merge(h2, {d["id"]: d for d in d2}) == huge
+
+
+def test_the_promotion_check_saves_only_what_differs_from_the_saved_detail_documents():
+    from engine import bigdoc as BD
+    rep = _report()
+    head, details = BD.split(rep, "backtest_detail_1")
+    docs = {d["id"]: d for d in details}
+    full = BD.merge(head, docs)
+    full["strategies"]["R_NEW"] = {"train": {"win_rate": 0.81}, "yearly": "n" * 4000}  # a promoted strategy's card
+    moved = next(iter(details[0]["data"]["strategies"]))
+    full["strategies"][moved] = {"train": {"win_rate": 0.5}}                          # and a card that changed
+    new_head = BD.resplit(full, head, docs)
+    assert new_head["detail_docs"] == head["detail_docs"] and "R_NEW" in new_head["strategies"] and moved in new_head["strategies"]
+    assert ST.doc_bytes(new_head) < ST.doc_bytes(head) + 6_000                        # grew by the new card only
+    assert BD.merge(new_head, docs) == full
+    assert BD.resplit(full, None, {}) == full                                         # no detail documents saved: unchanged
+
+
+def test_readers_and_writers_of_the_report_go_through_the_split():
+    src = (ROOT / "engine" / "calibrate.py").read_text()
+    assert 'bt_doc, bt_details = BD.split(bt_doc, "backtest_detail_" + cal.now_pt().strftime("%Y%m%d-%H%M"))' in src
+    assert 'rw.append({"op": "set", "collection": "strategy", "doc_id": d["id"], "file_path": str(fp.resolve())})' in src
+    assert 'BD.load(load_collection(state_dir, "strategy"), "backtest")' in src and "BD.resplit(bt_, bt_head, bt_det)" in src
+    assert 'BD.load(state.get("strategy") or {}, "backtest")[0]' in src
+    weekly = (ROOT / "ops" / "generated" / "weekly.md").read_text()
+    assert "if $W/bt/research_writes.json lists any writes, send them (new documents, no if_version)" in weekly   # the detail documents' way in
+
+
+def test_housekeeping_deletes_detail_documents_no_report_points_to(tmp_path):
+    st = tmp_path / "st"
+    now = dt.datetime(2026, 12, 15, 15, 30, tzinfo=cal.PT)
+    _doc(st, "strategy", "backtest", version=9, detail_docs=["backtest_detail_20261212-1020"])
+    _doc(st, "strategy", "backtest_detail_20261212-1020", version=1, data={})
+    _doc(st, "strategy", "backtest_detail_20261205-1020", version=1, data={})           # last week's: unused, old
+    _doc(st, "strategy", "backtest_detail_20261214-1600", version=1, data={})           # unused but recent: kept
+    _doc(st, "strategy", "params", version=5)
+    chunks, rep = HK.deletes(tmp_path / "hk", st, now)
+    assert [o for c in chunks for o in c] == [{"op": "delete", "collection": "strategy", "doc_id": "backtest_detail_20261205-1020", "if_version": 1}]
+    doc, line, warn = ST.report(st, None, now)
+    assert not any("backtest_detail" in p for p in doc["largest"])
+
+
+def test_the_dashboard_merges_the_report_the_same_way(tmp_path):
+    import re, shutil, subprocess
+    from engine import bigdoc as BD
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    html = (ROOT / "dashboard" / "index.html").read_text()
+    m = re.search(r"const mergeBacktest = \(\) => \{.*?\n  \};", html, re.S)
+    assert m and 'db.doc("strategy/" + id).onSnapshot' in html
+    rep = _report()
+    head, details = BD.split(rep, "backtest_detail_1")
+    js = ("const S = {}; let btHead = %s; const btDetail = %s;\n%s\nmergeBacktest(); const out = {...S.backtest}; delete out.detail_docs; console.log(JSON.stringify(out));"
+          % (json.dumps(head), json.dumps({d["id"]: d for d in details}), m.group(0)))
+    f = tmp_path / "m.js"
+    f.write_text(js)
+    out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr[:300]
+    assert json.loads(out.stdout) == rep

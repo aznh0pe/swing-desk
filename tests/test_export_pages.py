@@ -70,10 +70,12 @@ def test_windows_are_dated_from_today():
     calls, marker = _calls("learning")
     al = next(q for _, c, q, _ in calls if c == "alerts")
     sc = next(q for _, c, q, _ in calls if c == "scans")
-    assert al["where"] == [{"field": "created_at", "op": ">=", "value": "2026-09-29"}]
-    assert sc["where"] == [{"field": "started_at", "op": ">=", "value": "2026-11-14"}]
+    assert al["where"] == [["created_at", ">=", "2026-09-29"]]        # a triple: the form the run's tool takes
+    assert sc["where"] == [["started_at", ">=", "2026-11-14"]]
     hk = next(q for _, c, q, _ in _calls("housekeeping")[0] if c == "scans")
-    assert hk["where"] == [{"field": "started_at", "op": "<", "value": "2026-09-29"}]
+    assert hk["where"] == [["started_at", "<", "2026-09-29"]]
+    for task in EX.TASKS:                                             # Nov 28: the object form was refused in a real run
+        assert '"op"' not in "".join(EX.plan(task, URL, "/tmp/x", dt.date(2027, 6, 1))[0]), task
 
 
 def test_the_review_knows_a_windowed_export_is_not_every_alert(tmp_path):

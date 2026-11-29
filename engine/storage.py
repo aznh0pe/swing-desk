@@ -36,6 +36,7 @@ HISTORY_KEEP = 120
 ALERT_KEEP_DAYS = 121         # full alert documents live this long (housekeep.ARCHIVE_ALERTS_DAYS + a day)
 ARCHIVE_SHARE = 0.25          # an archived alert keeps about a quarter of its size
 SELF_FITTING = ("scans",)     # collections whose documents the engine already trims to fit
+FITTED_DOCS = ("strategy/backtest_detail_", "archive/")   # documents the engine sizes itself (engine.bigdoc, engine.housekeep)
 
 
 def doc_bytes(doc) -> int:
@@ -104,7 +105,8 @@ def report(state_dir, prev: dict | None, now=None) -> tuple[dict, str, list]:
     cen = census(state_dir)
     windows = (EX.read_marker(state_dir).get("windows") or {})
     est = _estimate(cen, windows, today)
-    big = dict(sorted(((p, b) for p, b in cen["docs"].items() if p.split("/")[0] not in SELF_FITTING),
+    big = dict(sorted(((p, b) for p, b in cen["docs"].items()
+                       if p.split("/")[0] not in SELF_FITTING and not p.startswith(FITTED_DOCS)),
                       key=lambda kv: -kv[1])[:8])
     calls = sum(math.ceil(c["docs"] / EX.PAGE.get(n, EX.DEFAULT_PAGE)) for n, c in cen["collections"].items())
     history = [h for h in ((prev or {}).get("history") or []) if isinstance(h, dict) and h.get("d") != today.isoformat()]
