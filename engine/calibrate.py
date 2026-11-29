@@ -2484,6 +2484,17 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             journal["universe_warning"] = "List check: " + "; ".join(warn) + "."
     except Exception as ex:
         journal["universe_warning"] = f"List check could not run: {ex!r}"[:200]
+    storage_doc = prev_st = None
+    try:  # what the database holds and how fast it grows; a warning reaches the owner the same way a list warning does
+        from . import storage as ST
+        prev_st = (ST.PF.load_collection(state_dir, "learning").get("storage") or {}).get("doc")
+        storage_doc, st_line, st_warn = ST.report(state_dir, prev_st, now)
+        journal.setdefault("insights", insights).append(st_line)
+        journal["storage"] = {k: storage_doc[k] for k in ("estimate", "largest", "export_calls", "warnings")}
+        if st_warn:
+            journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning")] + st_warn if x)
+    except Exception as ex:
+        journal["storage"] = {"error": repr(ex)[:200]}
     writes = []
     jid = now.strftime("%Y-%m-%d-%H%M")
     journal["id"] = jid
@@ -2496,9 +2507,9 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         # existing doc: the session reads strategy/params first and fills in if_version
         _write(out, writes, "set", "strategy", "params", doc)
         writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
-    for did, doc in (("stats", stats), ("portfolio", port)):
+    for did, doc in (("stats", stats), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ()):
         _write(out, writes, "set", "learning", did, doc)
-        if (state.get("learning") or {}).get(did):
+        if (state.get("learning") or {}).get(did) or (did == "storage" and prev_st):
             writes[-1]["if_version"] = f"VERSION_OF_learning/{did} (get it first)"
     (out / "writes.json").write_text(json.dumps([writes], indent=1))
     (out / "journal.json").write_text(json.dumps(journal, indent=1, default=str))

@@ -57,7 +57,8 @@ def test_the_collections_that_grow_every_day_are_never_exported_whole():
 
 def test_each_task_exports_what_it_exported_before():
     want = {"scan": {"config", "ledger", "trades", "strategy", "alerts", "scans"},
-            "learning": {"trades", "ledger", "strategy", "config", "learning", "research", "research_results", "alerts", "scans"},
+            "learning": {"trades", "ledger", "strategy", "config", "learning", "research", "research_results", "alerts", "scans",
+                         "journal"},
             "checks": {"strategy", "config", "learning", "research", "research_results", "trades", "ledger", "alerts"},
             "weekly": {"strategy", "config", "learning", "research", "research_results"},
             "housekeeping": {"scans", "runs"}}

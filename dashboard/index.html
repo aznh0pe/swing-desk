@@ -1606,7 +1606,7 @@ function viewLab() {
 }
 // the desk's permanent lessons (learning/lessons): newest first, grouped only by date, never trimmed
 function viewLessons() {
-  const items = ((S.learning.lessons || {}).items || []).slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const items = Object.keys(S.learning || {}).filter((k) => /^lessons(_\d{3})?$/.test(k)).flatMap((k) => S.learning[k].items || []).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
   if (!items.length) return "";
   const row = (it) => `<div class="lesson"><div class="small muted">${esc(dShort(it.date))} · ${esc(it.topic || "")}</div><div>${esc(it.lesson || "")}</div>${it.evidence ? `<div class="small muted">From: ${esc(it.evidence)}</div>` : ""}</div>`;
   const first = items.slice(0, 6), rest = items.slice(6);
@@ -2040,7 +2040,7 @@ document.addEventListener("pointerup", ptrUp, true); document.addEventListener("
   let healthSig = "";  // re-render when a run's status changes with the clock (due → running → late → backup)
   setInterval(() => { const sig = runHealth().items.map((i) => i.state).join(","); if (sig !== healthSig) { healthSig = sig; rerender(); } }, 60000);
   db.collection("research").limit(400).onSnapshot((s) => { S.research = list(s); rerender(); }, onErr("research"));
-  db.collection("learning").limit(20).onSnapshot((s) => { S.learning = Object.fromEntries(list(s).map((d) => [d.id, d])); rerender(); }, onErr("learning record"));
+  db.collection("learning").limit(60).onSnapshot((s) => { S.learning = Object.fromEntries(list(s).map((d) => [d.id, d])); rerender(); }, onErr("learning record"));
   db.collection("research_results").orderBy("tested_at", "desc").limit(400).onSnapshot((s) => { S.results = list(s); rerender(); }, onErr("research results"));
   db.collection("journal").orderBy("date", "desc").limit(60).onSnapshot((s) => { S.journal = list(s); rerender(); }, onErr("journal"));
   db.doc("strategy/params").onSnapshot((d) => { S.params = d.exists ? d.data() : null; rerender(); }, onErr("strategy params"));

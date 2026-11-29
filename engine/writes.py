@@ -32,6 +32,14 @@ def problems(chunks: list) -> list:
                 out.append(f"chunk {i}: {w.get('collection')}/{w.get('doc_id')}: file {fp} does not exist")
             elif w.get("doc_id") and p.stem != str(w["doc_id"]):
                 out.append(f"chunk {i}: doc_id {w['doc_id']} does not match its file {p.name}")
+            else:
+                try:
+                    from . import storage as ST
+                    big = ST.oversize(json.loads(p.read_text()), f"{w.get('collection')}/{w.get('doc_id')}")
+                    if big:
+                        out.append(f"chunk {i}: {big}")
+                except Exception:
+                    pass
     return out
 
 

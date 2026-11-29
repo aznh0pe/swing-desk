@@ -22,10 +22,46 @@ from .portfolio import load_collection
 TOPICS = ("strategy design", "grading", "portfolio", "universe", "market conditions", "execution", "operations", "research method")
 
 
+ROLL_AT = 150_000     # bytes: when learning/lessons passes this, its older lessons move to an archive document
+HEAD_KEEP = 60_000    # bytes of the newest lessons that stay in learning/lessons after that
+SHARD = re.compile(r"^lessons_(\d{3})$")
+
+
 def load(state_dir) -> dict:
-    doc = ((load_collection(state_dir, "learning") if state_dir else {}).get("lessons") or {}).get("doc") or {}
-    doc.setdefault("items", [])
+    """Every lesson on file, oldest first: the archive documents (learning/lessons_001, _002, ...) and then
+    learning/lessons. One document holds 256 KB at most and the registry is never trimmed, so it is spread over
+    several documents as it grows (Nov 28, 2026: it was 115 KB after three weeks)."""
+    col = load_collection(state_dir, "learning") if state_dir else {}
+    doc = dict((col.get("lessons") or {}).get("doc") or {})
+    head = list(doc.get("items") or [])
+    shards = sorted(k for k in col if SHARD.match(k))
+    doc["items"] = [it for k in shards for it in (col[k]["doc"].get("items") or [])] + head
+    doc["_head"], doc["_shards"] = len(head), shards
     return doc
+
+
+def documents(new: dict, old: dict, now=None) -> tuple[dict, dict | None]:
+    """(learning/lessons to save, a new archive document or None) after `add` appended one lesson to `old`."""
+    from . import storage as ST
+    now = now or cal.now_pt()
+    shards = list(old.get("_shards") or [])
+    n_head = int(old.get("_head", len(old.get("items") or []))) + (len(new["items"]) - len(old.get("items") or []))
+    head = {k: v for k, v in new.items() if not k.startswith("_")}
+    head["items"] = new["items"][len(new["items"]) - n_head:] if n_head else []
+    archive = None
+    if ST.doc_bytes(head) > ROLL_AT:
+        keep = []
+        for it in reversed(head["items"]):
+            if keep and ST.doc_bytes(keep) + ST.doc_bytes(it) > HEAD_KEEP:
+                break
+            keep.insert(0, it)
+        moved = head["items"][:len(head["items"]) - len(keep)]
+        aid = f"lessons_{len(shards) + 1:03d}"
+        archive = {"id": aid, "items": moved, "archived_at": now.isoformat(timespec="seconds"),
+                   "about": "Older lessons of the desk's permanent registry (continued in learning/lessons). Never trimmed."}
+        head["items"], shards = keep, shards + [aid]
+    head["archives"], head["count"] = shards, len(new["items"])
+    return head, archive
 
 
 def _norm(s: str) -> str:
@@ -78,14 +114,22 @@ def main():
     out = pathlib.Path(a.out)
     res = {"added": added, "count": len(new["items"])}
     if added:
-        p = out / "docs" / "learning" / "lessons.json"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(new, default=str))
-        exists = bool(doc.get("items"))
-        w = {"op": "set", "collection": "learning", "doc_id": "lessons", "file_path": str(p.resolve())}
-        if exists:
-            w["if_version"] = "VERSION_OF_learning/lessons"
-        (out / "writes.json").write_text(json.dumps([[w]], indent=1))
+        head, archive = documents(new, doc)
+        d = out / "docs" / "learning"
+        d.mkdir(parents=True, exist_ok=True)
+        chunk = []
+        targets = [d] + ([pathlib.Path(a.state) / "learning"] if a.state and pathlib.Path(a.state).exists() else [])
+        for one in ([archive] if archive else []) + [head]:
+            for t in targets:   # the state copy too, so the next add in the same run starts from this one
+                t.mkdir(parents=True, exist_ok=True)
+                (t / f"{one['id']}.json").write_text(json.dumps(one, default=str))
+            w = {"op": "set", "collection": "learning", "doc_id": one["id"], "file_path": str((d / f"{one['id']}.json").resolve())}
+            if one["id"] == "lessons" and (doc.get("_head") or doc.get("_shards") or doc.get("updated_at")):
+                w["if_version"] = "VERSION_OF_learning/lessons"
+            chunk.append(w)
+        (out / "writes.json").write_text(json.dumps([chunk], indent=1))
+        if archive:
+            res["archived"] = f"{len(archive['items'])} older lessons moved to learning/{archive['id']}"
     else:
         res["note"] = "not added: empty, too short, or the same as a lesson already on file"
     print(json.dumps(res, indent=1))

@@ -27,21 +27,24 @@ from . import calendar as cal
 PAGE = {"alerts": 100,            # about 3.5 KB each: about 350 KB a page
         "scans": 5,               # up to 240 KB each (scan.DOC_LIMIT): 1.2 MB a page at worst
         "research_results": 25, "strategy": 5, "learning": 5,   # strategy/params, strategy/backtest and learning/lessons are 100-170 KB each
-        "runs": 100}
+        "runs": 100, "journal": 10, "archive": 5}
 DEFAULT_PAGE = 50
 ALERTS_DAYS = 60          # alerts a run reads: open orders, fills, withdrawals and graded results all fall well inside
 LEARN_SCANS_DAYS = 14     # the scans the daily review reads (their watchlist setups are graded on paper)
 NEWEST_SCANS = 6          # the scans a scan run reads (so a later news check never softens an earlier caution)
 KEEP_SCAN_DAYS = 60       # scan documents kept in the dashboard (it shows the newest 40)
+ARCHIVE_ALERTS_DAYS = 120  # full alert documents kept; older ones are folded into compact monthly archive documents
+JOURNAL_DAYS = 14         # journal entries the review exports, only to measure how fast the journal grows
+DESK_START = dt.date(2026, 11, 5)
 MARKER = "_export.json"   # written next to the export: which collections are windowed, from which date
 
 TASKS = {
     "scan": {"list": ["config", "ledger", "trades", "strategy"], "alerts": True, "newest_scans": True},
     "learning": {"list": ["trades", "ledger", "strategy", "config", "learning", "research", "research_results"],
-                 "alerts": True, "scans_days": LEARN_SCANS_DAYS},
+                 "alerts": True, "scans_days": LEARN_SCANS_DAYS, "journal_days": JOURNAL_DAYS},
     "checks": {"list": ["strategy", "config", "learning", "research", "research_results", "trades", "ledger"], "alerts": True},
     "weekly": {"list": ["strategy", "config", "learning", "research", "research_results"]},
-    "housekeeping": {"old_scans": KEEP_SCAN_DAYS, "list": ["runs"]},
+    "housekeeping": {"old_scans": KEEP_SCAN_DAYS, "list": ["runs"], "old_alerts": ARCHIVE_ALERTS_DAYS},
 }
 
 PAGING = ("paged: while the result returns a cursor (nextCursor), make the same call again with that cursor added "
@@ -86,7 +89,33 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
         call("query", "scans", {"where": [{"field": "started_at", "op": "<", "value": before}], "limit": PAGE["scans"]},
              f"only the scans older than {spec['old_scans']} days, the ones housekeeping deletes, {PAGING}; {HALVE}; {NO_WHERE}")
         marker["windows"]["scans"] = {"field": "started_at", "before": before}
+    if spec.get("journal_days"):
+        since = _since(today, spec["journal_days"])
+        call("query", "journal", {"where": [{"field": "date", "op": ">=", "value": since}], "limit": PAGE["journal"]},
+             f"journal entries of the last {spec['journal_days']} days, {PAGING}; {HALVE}; if the tool does not take a "
+             "where filter, skip this call")
+        marker["windows"]["journal"] = {"field": "date", "since": since}
+    if spec.get("old_alerts") and (today - DESK_START).days > spec["old_alerts"]:   # nothing is that old before then
+        before = _since(today, spec["old_alerts"])
+        call("query", "alerts", {"where": [{"field": "created_at", "op": "<", "value": before}], "limit": PAGE["alerts"]},
+             f"only the alerts older than {spec['old_alerts']} days, the ones housekeeping archives, {PAGING}; {HALVE}; "
+             "if the tool does not take a where filter, skip this call")
+        for m in archive_months(today):
+            call("query", "archive", {"where": [{"field": "month", "op": "==", "value": m}], "limit": PAGE["archive"]},
+                 f"the alert archive of {m}, {PAGING}; {HALVE}; if the tool does not take a where filter, skip this call")
+        marker["windows"]["alerts"] = {"field": "created_at", "before": before}
+        marker["archive_months"] = archive_months(today)
     return calls, marker
+
+
+def archive_months(today: dt.date) -> list:
+    """The months whose alerts can be passing the archive age today: the cut-off's month and the two before it."""
+    d = today - dt.timedelta(days=ARCHIVE_ALERTS_DAYS)
+    out = []
+    for _ in range(3):
+        out.append(d.strftime("%Y-%m"))
+        d = d.replace(day=1) - dt.timedelta(days=1)
+    return out
 
 
 def read_marker(state_dir) -> dict:
