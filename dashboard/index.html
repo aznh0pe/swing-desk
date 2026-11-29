@@ -2052,8 +2052,8 @@ document.addEventListener("pointerup", ptrUp, true); document.addEventListener("
     const full = { ...btHead };
     for (const id of btHead.detail_docs) {
       const d = btDetail[id];
-      if (!d || !d.data) continue;
-      for (const [k, v] of Object.entries(d.data)) {
+      if (!d || !d.parts) continue;
+      for (const [k, v] of Object.entries(d.parts)) {
         if ((d.whole || []).includes(k)) { if (!(k in full)) full[k] = v; }
         else if (v && typeof v === "object") full[k] = { ...v, ...(full[k] && typeof full[k] === "object" ? full[k] : {}) };
       }

@@ -279,7 +279,7 @@ def test_the_promotion_check_saves_only_what_differs_from_the_saved_detail_docum
     docs = {d["id"]: d for d in details}
     full = BD.merge(head, docs)
     full["strategies"]["R_NEW"] = {"train": {"win_rate": 0.81}, "yearly": "n" * 4000}  # a promoted strategy's card
-    moved = next(iter(details[0]["data"]["strategies"]))
+    moved = next(iter(details[0]["parts"]["strategies"]))
     full["strategies"][moved] = {"train": {"win_rate": 0.5}}                          # and a card that changed
     new_head = BD.resplit(full, head, docs)
     assert new_head["detail_docs"] == head["detail_docs"] and "R_NEW" in new_head["strategies"] and moved in new_head["strategies"]
@@ -302,9 +302,9 @@ def test_housekeeping_deletes_detail_documents_no_report_points_to(tmp_path):
     st = tmp_path / "st"
     now = dt.datetime(2026, 12, 15, 15, 30, tzinfo=cal.PT)
     _doc(st, "strategy", "backtest", version=9, detail_docs=["backtest_detail_20261212-1020"])
-    _doc(st, "strategy", "backtest_detail_20261212-1020", version=1, data={})
-    _doc(st, "strategy", "backtest_detail_20261205-1020", version=1, data={})           # last week's: unused, old
-    _doc(st, "strategy", "backtest_detail_20261214-1600", version=1, data={})           # unused but recent: kept
+    _doc(st, "strategy", "backtest_detail_20261212-1020", version=1, parts={})
+    _doc(st, "strategy", "backtest_detail_20261205-1020", version=1, parts={})           # last week's: unused, old
+    _doc(st, "strategy", "backtest_detail_20261214-1600", version=1, parts={})           # unused but recent: kept
     _doc(st, "strategy", "params", version=5)
     chunks, rep = HK.deletes(tmp_path / "hk", st, now)
     assert [o for c in chunks for o in c] == [{"op": "delete", "collection": "strategy", "doc_id": "backtest_detail_20261205-1020", "if_version": 1}]
@@ -330,3 +330,48 @@ def test_the_dashboard_merges_the_report_the_same_way(tmp_path):
     out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr[:300]
     assert json.loads(out.stdout) == rep
+
+
+# ----------------------------------------------------------------------------- what the first live split taught (Nov 28)
+
+def _raw(d, coll, did, **fields):
+    """A document as a run's export really writes it: the document itself, no wrapper and no version."""
+    p = pathlib.Path(d) / coll
+    p.mkdir(parents=True, exist_ok=True)
+    (p / f"{did}.json").write_text(json.dumps({"id": did, **fields}))
+
+
+def test_a_split_report_reads_back_whole_through_the_real_file_loader(tmp_path):
+    """Nov 28, 2026: detail documents kept their content under "data"; the loader took that for an export wrapper,
+    the merged report came back incomplete, the run's own read-back check caught it and put the report back."""
+    from engine import bigdoc as BD, portfolio as PF
+    rep = _report()
+    head, details = BD.split(rep, "backtest_detail_20261129-0619")
+    for d in [head] + details:
+        assert not {"data", "fields", "doc", "document", "value"} & set(d)          # nothing the loader could unwrap
+        _raw(tmp_path, "strategy", d["id"], **{k: v for k, v in d.items() if k != "id"})
+    full, saved_head, docs = BD.load(PF.load_collection(tmp_path, "strategy"), "backtest")
+    assert full == rep and set(docs) == {"backtest_detail_20261129-0619"}
+    html = (ROOT / "dashboard" / "index.html").read_text()
+    assert "Object.entries(d.parts)" in html and "Object.entries(d.data)" not in html and "!d.data" not in html
+
+
+def test_housekeeping_pins_deletes_even_though_exported_files_carry_no_version(tmp_path, capsys, monkeypatch):
+    now = dt.datetime(2027, 4, 10, 15, 30, tzinfo=cal.PT)
+    monkeypatch.setattr(cal, "now_pt", lambda: now)
+    hk = _hk(tmp_path / "hk", now)
+    _raw(hk, "scans", "20270101-1405-postclose", started_at="2027-01-01T14:05:00-08:00")
+    _raw(hk, "runs", "rt_old", at="2027-04-01T10:00:00-08:00")
+    _raw(hk, "archive", "alerts-2026-12-01", kind="alerts", month="2026-12", part=1, rows=[{"id": "olda"}])
+    _raw(hk, "alerts", "olda", created_at="2026-12-01T10:00:00-08:00")                 # archived earlier: delete
+    _raw(hk, "alerts", "newb", created_at="2026-12-02T10:00:00-08:00", entry=10.5)     # to archive now
+    HK.main(["--hk", str(hk), "--out", str(tmp_path / "o")])
+    out = capsys.readouterr().out
+    assert "kept, no version" not in out and HK.VERSION_HOW in out
+    ops = [w for c in json.loads((tmp_path / "o" / "writes.json").read_text()) for w in c]
+    got = {(w["op"], w["collection"], w["doc_id"]): w.get("if_version") for w in ops}
+    assert got == {("delete", "runs", "rt_old"): "VERSION_OF_runs/rt_old",        # the lone scan is among the newest 60: kept
+                   ("set", "archive", "alerts-2026-12-01"): "VERSION_OF_archive/alerts-2026-12-01",
+                   ("delete", "alerts", "olda"): "VERSION_OF_alerts/olda"}
+    assert W.main(["show", str(tmp_path / "o" / "writes.json")]) == 0
+    assert 'where an if_version reads "VERSION_OF_<collection>/<doc>", put in that document\'s version' in capsys.readouterr().out

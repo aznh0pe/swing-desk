@@ -31,6 +31,14 @@ from . import portfolio as PF
 from . import storage as ST
 
 RUNS_KEEP_DAYS = 3        # progress and receipt documents in collection runs
+VERSION_HOW = ("Each of these writes names a document that exists, and exported files carry no version: where an if_version "
+               "reads \"VERSION_OF_<collection>/<doc>\", put in the version the export call's result listed for that document "
+               "(or ArtifactData \"get\" it with an out_dir first). If a version cannot be found, leave that one write out.")
+
+
+def _ver(v: dict, coll: str, did: str):
+    """The version to pin a write to: the exported one if the file has it, else the placeholder the run fills in."""
+    return int(v["version"]) if v.get("version") is not None else f"VERSION_OF_{coll}/{did}"
 KEEP_MIN_SCANS = 60       # whatever their age, the newest 60 scans the export saw are never deleted
 CHUNK = 25
 DETAIL_KEEP_DAYS = 3      # an unused detail document of the backtest report is kept this long, then deleted
@@ -70,7 +78,7 @@ def archive_alerts(hk_dir, state_dir=None, now=None) -> tuple[list, list, dict]:
         m = PART_ID.match(aid)
         if not m:
             continue
-        parts.setdefault(m.group(1), []).append([aid, dict(v["doc"]), v.get("version"), False])
+        parts.setdefault(m.group(1), []).append([aid, dict(v["doc"]), _ver(v, "archive", aid), False])
         saved.update(r.get("id") for r in v["doc"].get("rows") or [])
     held = set()
     if state_dir:                                 # an alert an open trade still points to stays whole
@@ -85,10 +93,8 @@ def archive_alerts(hk_dir, state_dir=None, now=None) -> tuple[list, list, dict]:
             continue
         month = day[:7]
         if alert_id in saved:
-            if v.get("version") is None:
-                rep["kept_no_version"].append(f"alerts/{alert_id}")
-            elif len(dels) < MAX_ALERT_DELETES:
-                dels.append({"op": "delete", "collection": "alerts", "doc_id": alert_id, "if_version": int(v["version"])})
+            if len(dels) < MAX_ALERT_DELETES:
+                dels.append({"op": "delete", "collection": "alerts", "doc_id": alert_id, "if_version": _ver(v, "alerts", alert_id)})
             continue
         if month not in months:                   # its archive was not exported today: leave it for a run that has it
             rep["waiting"] += 1
@@ -122,10 +128,7 @@ def deletes(hk_dir, state_dir=None, now=None) -> tuple[list, dict]:
         st = str(v["doc"].get("started_at") or "")
         if not st or st[:10] >= before or sid in newest or sid in recent:
             continue
-        if v.get("version") is None:
-            report["kept_no_version"].append(f"scans/{sid}")
-            continue
-        ops.append({"op": "delete", "collection": "scans", "doc_id": sid, "if_version": int(v["version"])})
+        ops.append({"op": "delete", "collection": "scans", "doc_id": sid, "if_version": _ver(v, "scans", sid)})
         report["scans_deleted"] += 1
     runs = PF.load_collection(hk_dir, "runs")
     report["runs_found"] = len(runs)
@@ -134,10 +137,7 @@ def deletes(hk_dir, state_dir=None, now=None) -> tuple[list, dict]:
         t = _ts(v["doc"].get("at"))
         if t is None or t >= cut:
             continue
-        if v.get("version") is None:
-            report["kept_no_version"].append(f"runs/{rid}")
-            continue
-        ops.append({"op": "delete", "collection": "runs", "doc_id": rid, "if_version": int(v["version"])})
+        ops.append({"op": "delete", "collection": "runs", "doc_id": rid, "if_version": _ver(v, "runs", rid)})
         report["runs_deleted"] += 1
     strat = PF.load_collection(state_dir, "strategy") if state_dir else {}
     used = set(((strat.get("backtest") or {}).get("doc") or {}).get("detail_docs") or [])
@@ -145,8 +145,8 @@ def deletes(hk_dir, state_dir=None, now=None) -> tuple[list, dict]:
     report["details_deleted"] = 0
     for did, v in sorted(strat.items()):   # last weeks' detail documents of the backtest report (engine.bigdoc)
         m = re.match(r"^backtest_detail_(\d{8})-", did)
-        if m and strat.get("backtest") and did not in used and m.group(1) < day and v.get("version") is not None:
-            ops.append({"op": "delete", "collection": "strategy", "doc_id": did, "if_version": int(v["version"])})
+        if m and strat.get("backtest") and did not in used and m.group(1) < day:
+            ops.append({"op": "delete", "collection": "strategy", "doc_id": did, "if_version": _ver(v, "strategy", did)})
             report["details_deleted"] += 1
     return [ops[i:i + CHUNK] for i in range(0, len(ops), CHUNK)], report
 
@@ -167,7 +167,7 @@ def main(argv=None):
         p.write_text(json.dumps(doc, default=str))
         w = {"op": "set", "collection": "archive", "doc_id": doc["id"], "file_path": str(p.resolve())}
         if ver is not None:
-            w["if_version"] = int(ver)
+            w["if_version"] = ver
         chunks.append([w])
     chunks += [alert_dels[i:i + CHUNK] for i in range(0, len(alert_dels), CHUNK)]
     (out / "writes.json").write_text(json.dumps(chunks, indent=1))
@@ -178,6 +178,8 @@ def main(argv=None):
           f"{arep['deleted']} already archived to delete" + (f", {arep['waiting']} waiting for their month's archive" if arep["waiting"] else "")
           + (f"; kept, no version in the export: {', '.join(kept[:10])}" if kept else "")
           + (f". Writes: {out / 'writes.json'}" if chunks else ". Nothing to delete."))
+    if any(isinstance(w.get("if_version"), str) for c in chunks for w in c):
+        print(VERSION_HOW)
     return 0
 
 

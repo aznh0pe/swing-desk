@@ -118,7 +118,7 @@ def test_housekeeping_deletes_only_old_scans_and_old_runs_pinned_to_their_versio
     _doc(hk, "scans", "20260901-1405-postclose", 1, started_at="2026-09-01T14:05:00-07:00")
     _doc(hk, "scans", "20260915-1405-postclose", 2, started_at="2026-09-15T14:05:00-07:00")
     _doc(hk, "scans", "20261001-1405-postclose", 1, started_at="2026-10-01T14:05:00-07:00")   # inside 60 days: kept
-    _doc(hk, "scans", "20260902-0517-premarket", None, started_at="2026-09-02T05:17:00-07:00")  # no version: kept
+    _doc(hk, "scans", "20260902-0517-premarket", None, started_at="2026-09-02T05:17:00-07:00")  # no version in the file
     _doc(hk, "runs", "rt_old", 3, at="2026-11-24T10:00:00-08:00")
     _doc(hk, "runs", "rt_new", 1, at="2026-11-27T10:00:00-08:00")
     _doc(hk, "runs", "no_at", 1)
@@ -127,9 +127,10 @@ def test_housekeeping_deletes_only_old_scans_and_old_runs_pinned_to_their_versio
     chunks, rep = HK.deletes(hk, st, now)
     ops = [o for c in chunks for o in c]
     assert ops == [{"op": "delete", "collection": "scans", "doc_id": "20260901-1405-postclose", "if_version": 1},
+                   {"op": "delete", "collection": "scans", "doc_id": "20260902-0517-premarket",
+                    "if_version": "VERSION_OF_scans/20260902-0517-premarket"},
                    {"op": "delete", "collection": "scans", "doc_id": "20260915-1405-postclose", "if_version": 2},
                    {"op": "delete", "collection": "runs", "doc_id": "rt_old", "if_version": 3}]
-    assert rep["kept_no_version"] == ["scans/20260902-0517-premarket"]
 
 
 def test_housekeeping_never_deletes_the_newest_sixty_whatever_their_age(tmp_path):

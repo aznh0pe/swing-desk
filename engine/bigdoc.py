@@ -12,6 +12,11 @@ from __future__ import annotations
 
 import json
 
+# A detail document keeps its content under "parts". Never "data", "fields", "doc", "document" or "value": the
+# loader of exported files (portfolio._unwrap) takes a small document with one of those keys for a wrapper and
+# returns only what is inside (Nov 28, 2026: the first live split read back incomplete for that reason, was caught
+# by its own read-back check and undone).
+
 HEAD_BUDGET = 150_000     # bytes the main document is kept under when it is split
 DETAIL_MAX = 225_000      # bytes one detail document may reach
 TABLE_MIN = 20_000        # a dict-valued key this large is moved member by member
@@ -44,13 +49,13 @@ def split(doc: dict, detail_id: str, budget: int = HEAD_BUDGET) -> tuple[dict, l
     for n, k, sub, val in moved:
         d = next((x for x in details if _b(x) + n <= DETAIL_MAX), None)
         if d is None:
-            d = {"id": detail_id if not details else f"{detail_id}-{len(details) + 1}", "of": doc.get("id"), "data": {}, "whole": []}
+            d = {"id": detail_id if not details else f"{detail_id}-{len(details) + 1}", "of": doc.get("id"), "parts": {}, "whole": []}
             details.append(d)
         if sub is None:
-            d["data"][k] = val
+            d["parts"][k] = val
             d["whole"].append(k)
         else:
-            d["data"].setdefault(k, {})[sub] = val
+            d["parts"].setdefault(k, {})[sub] = val
     head["detail_docs"] = [d["id"] for d in details]
     return head, details
 
@@ -62,7 +67,7 @@ def merge(head: dict | None, docs: dict) -> dict | None:
     full = {k: v for k, v in head.items() if k != "detail_docs"}
     for did in head["detail_docs"]:
         d = docs.get(did) or {}
-        for k, v in (d.get("data") or {}).items():
+        for k, v in (d.get("parts") or {}).items():
             if k in (d.get("whole") or []):
                 full.setdefault(k, v)
             elif isinstance(v, dict):
@@ -79,7 +84,7 @@ def resplit(full: dict, prev_head: dict | None, docs: dict) -> dict:
     head = {k: (dict(v) if isinstance(v, dict) else v) for k, v in full.items() if k != "detail_docs"}
     for did in ids:
         d = docs[did]
-        for k, v in (d.get("data") or {}).items():
+        for k, v in (d.get("parts") or {}).items():
             if k in (d.get("whole") or []):
                 if k in head and head[k] == v:
                     del head[k]

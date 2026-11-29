@@ -65,7 +65,10 @@ def main(argv=None):
         return 0
     for f, ch in shown:
         for i, c in enumerate(ch, 1):
-            print(f"CHUNK {i}/{len(ch)} of {f} ({len(c)} writes), pass to ArtifactData batch exactly as printed:")
+            hint = (' after the one edit allowed: where an if_version reads "VERSION_OF_<collection>/<doc>", put in that '
+                    "document's version (exported files carry none: take it from the export call's result or a \"get\")"
+                    if any(isinstance(w.get("if_version"), str) for w in c) else "")
+            print(f"CHUNK {i}/{len(ch)} of {f} ({len(c)} writes), pass to ArtifactData batch exactly as printed{hint}:")
             print(json.dumps(c, separators=(",", ":")))
     return 0
 
