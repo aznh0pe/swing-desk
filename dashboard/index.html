@@ -829,6 +829,14 @@ function healthPanel() {
     ${rows ? `<div class="tbl-wrap"><table><thead><tr><th>Run</th><th>Scheduled</th><th>Status</th><th>Backup check</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
     <div class="small muted" style="margin-top:6px">${feed}${engine}</div></section>`;
 }
+// The fixes recorded on a run. The usual form is a list of {issue, fix}; a plain "issues_resolved": true (with
+// issues_resolved_note) means every issue of that run is fixed (Nov 29, 2026: a fix saved as true left the red banner up for two days).
+function resolvedOf(doc, list) {
+  const r = doc?.issues_resolved;
+  if (Array.isArray(r)) return r.map((x) => typeof x === "string" ? { issue: x, fix: doc.issues_resolved_note || "" } : x).filter((x) => x && x.issue);
+  if (r === true || (r && typeof r === "object")) return (list || []).map((t) => ({ issue: t, fix: String(doc.issues_resolved_note || r.fix || r.note || "Fixed.") }));
+  return [];
+}
 function attentionBanner() {
   const h = runHealth(), res = orderResolutions().filter((r) => r.kind !== "ask" || r.fc);
   // a time-critical run (pre-market check, pre-close scan) that is late: one tap starts it before the open or the close
@@ -836,7 +844,7 @@ function attentionBanner() {
   out += h.bad.length ? `<div class="banner crit" style="margin-bottom:12px"><b>${h.bad.map((i) => esc(i.label)).join(", ")} didn't run today.</b> The backup check couldn't recover ${h.bad.length === 1 ? "it" : "them"} either. <button class="btn small" type="button" data-tab="scans">See today's runs</button></div>` : "";
   // problems inside a run that still finished (a failed step, a fallback, a fix): shown until the next clean run
   // a problem Claude has fixed is recorded on the run as resolved: it then shows as fixed (with the fix), not as open
-  const openOf = (list, doc) => { const rs = Array.isArray(doc?.issues_resolved) ? doc.issues_resolved : []; return [list.filter((t) => !rs.some((r) => r.issue === t)), rs]; };
+  const openOf = (list, doc) => { const rs = resolvedOf(doc, list); return [list.filter((t) => !rs.some((r) => r.issue === t)), rs]; };
   const fixedNote = (rs, what) => rs.length ? `<div class="banner fixed" style="margin-bottom:12px"><b>Fixed: the problem in the last ${what}.</b> ${rs.map((r) => esc(r.fix || "")).join(" ")}</div>` : "";
   const lastRun = S.scans.find((x) => x.status !== "closed");
   const [ri, rsScan] = openOf(lastRun?.run_issues || [], lastRun);
@@ -893,7 +901,7 @@ function viewOverview() {
   <div class="grid g-kpi">
     ${kpi("Trading capital", money(f.capital), `Equity incl. open P&L ${money(f.equity)}`)}
     ${kpi("Cash free for new trades", money(f.cash), `${money(f.openCost)} in ${f.open.length} open position${f.open.length === 1 ? "" : "s"}`)}
-    ${kpi("Net trading result", pnlHtml(ret), `Realized ${smoney(f.pnl)} · income taken ${money(-f.income)}`)}
+    ${kpi("Net trading result", pnlHtml(ret - f.income), `Income taken ${money(-f.income)} · net after income ${smoney(ret)}`)}
     ${kpi("Win rate (all time)", hist.n ? pct(hist.winRate) : "–", hist.n ? `${hist.wins} of ${hist.n} closed trades` : "No closed trades yet")}
     ${kpi("Profit factor", hist.pf ? hist.pf.toFixed(2) : (hist.n ? "∞" : "–"), "Gross wins ÷ gross losses")}
     ${kpi("Open P&L", pnlHtml(f.unreal), last ? `Marked at ${dtShort(last.started_at)}` : "Marks arrive with the first scan")}
@@ -1735,7 +1743,7 @@ function journalEntry(j) {
   const li = (arr) => (arr || []).map((x) => `<li>${esc(x)}</li>`).join("");
   // which run wrote the entry: the weekly recalibration and the on-demand checks have no shadow or live tallies of their own
   const kind = /-weekly$/.test(String(j.id)) ? "Weekly recalibration" : /-checks(-\d+)?$/.test(String(j.id)) ? "Promotion and wider-list check" : "";
-  const fixed = Array.isArray(j.issues_resolved) ? j.issues_resolved : [];
+  const fixed = resolvedOf(j, Array.isArray(j.issues) ? j.issues : []);
   const openIssues = (Array.isArray(j.issues) ? j.issues : []).filter((t) => !fixed.some((r) => r.issue === t));
   const meta = kind ? `${kind}${Array.isArray(j.runs) && j.runs.length > 1 ? ` · ${j.runs.length} runs that day` : ""}`
     : `Shadow ${j.shadow?.n ? `${pct(100 * j.shadow.win_rate)} of ${esc(j.shadow.n)}` : "–"} · live ${j.live?.n ? `${pct(100 * j.live.win_rate)} of ${esc(j.live.n)}` : "–"}`;

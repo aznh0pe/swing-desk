@@ -150,7 +150,9 @@ def test_net_trading_result_is_green_when_up_and_red_when_down():
     It uses the same rule as Open P&L (pnlHtml: rounded to the cent, grey at exactly zero)."""
     import pathlib, re, subprocess, json, shutil
     src = (pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
-    assert '${kpi("Net trading result", pnlHtml(ret), `Realized' in src
+    # Nov 29, 2026, the owner: the main value is the total before income is taken out; income taken and the
+    # net after income are the small line below it
+    assert '${kpi("Net trading result", pnlHtml(ret - f.income), `Income taken ${money(-f.income)} · net after income ${smoney(ret)}`)}' in src
     assert ".pnl-up { color: var(--good); } .pnl-dn { color: var(--crit); }" in src
     if not shutil.which("node"):
         return
@@ -158,3 +160,27 @@ def test_net_trading_result_is_green_when_up_and_red_when_down():
     js = fns + "\nconsole.log(JSON.stringify([pnlHtml(19.29), pnlHtml(-7.5), pnlHtml(0.004)]));"
     out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
     assert out == ['<span class="pnl-up">+$19.29</span>', '<span class="pnl-dn">−$7.50</span>', '<span class="pnl-flat">$0.00</span>']
+
+
+def test_a_fix_recorded_in_any_form_takes_the_red_banner_down(tmp_path):
+    """Nov 29, 2026: the Nov 27 review's problem was fixed on Nov 28 but recorded as "issues_resolved": true with a
+    note; the dashboard only understood a list of {issue, fix}, so the red banner stayed up for two days."""
+    import pathlib, re, subprocess, json, shutil
+    src = (pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+    assert "const rs = resolvedOf(doc, list)" in src and "resolvedOf(j, Array.isArray(j.issues) ? j.issues : [])" in src
+    if not shutil.which("node"):
+        return
+    fn = re.search(r"function resolvedOf\(doc, list\) \{.*?\n\}", src, re.S).group(0)
+    f = tmp_path / "r.js"
+    f.write_text(fn + """
+const L = ["a failed", "b failed"];
+console.log(JSON.stringify([
+  resolvedOf({issues_resolved: true, issues_resolved_note: "done"}, L),
+  resolvedOf({issues_resolved: [{issue: "a failed", fix: "x"}]}, L),
+  resolvedOf({issues_resolved: ["b failed"]}, L),
+  resolvedOf({}, L), resolvedOf({issues_resolved: false}, L)]));""")
+    out = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30).stdout)
+    assert [r["issue"] for r in out[0]] == ["a failed", "b failed"] and out[0][0]["fix"] == "done"
+    assert out[1] == [{"issue": "a failed", "fix": "x"}]
+    assert out[2][0]["issue"] == "b failed"
+    assert out[3] == [] and out[4] == []
