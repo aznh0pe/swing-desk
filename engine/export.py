@@ -36,6 +36,7 @@ LEARN_SCANS_DAYS = 14     # the scans the daily review reads (their watchlist se
 NEWEST_SCANS = 6          # the scans a scan run reads (so a later news check never softens an earlier caution)
 KEEP_SCAN_DAYS = 60       # scan documents kept in the dashboard (it shows the newest 40)
 ARCHIVE_ALERTS_DAYS = 120  # full alert documents kept; older ones are folded into compact monthly archive documents
+RESULTS_KEEP_DAYS = 90    # a research result replaced by a newer one of the same idea is kept whole this long
 JOURNAL_DAYS = 14         # journal entries the review exports, only to measure how fast the journal grows
 DESK_START = dt.date(2026, 11, 5)
 MARKER = "_export.json"   # written next to the export: which collections are windowed, from which date
@@ -97,24 +98,26 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
              f"journal entries of the last {spec['journal_days']} days, {PAGING}; {HALVE}; if the tool does not take a "
              "where filter, skip this call")
         marker["windows"]["journal"] = {"field": "date", "since": since}
-    if spec.get("old_alerts") and (today - DESK_START).days > spec["old_alerts"]:   # nothing is that old before then
-        before = _since(today, spec["old_alerts"])
-        call("query", "alerts", {"where": [["created_at", "<", before]], "limit": PAGE["alerts"]},
-             f"only the alerts older than {spec['old_alerts']} days, the ones housekeeping archives, {PAGING}; {HALVE}; "
-             "if the tool does not take a where filter, skip this call")
+    if spec.get("old_alerts") and (today - DESK_START).days > RESULTS_KEEP_DAYS:   # nothing is old enough before then
+        if (today - DESK_START).days > spec["old_alerts"]:
+            before = _since(today, spec["old_alerts"])
+            call("query", "alerts", {"where": [["created_at", "<", before]], "limit": PAGE["alerts"]},
+                 f"only the alerts older than {spec['old_alerts']} days, the ones housekeeping archives, {PAGING}; {HALVE}; "
+                 "if the tool does not take a where filter, skip this call")
+            marker["windows"]["alerts"] = {"field": "created_at", "before": before}
         for m in archive_months(today):
             call("query", "archive", {"where": [["month", "==", m]], "limit": PAGE["archive"]},
-                 f"the alert archive of {m}, {PAGING}; {HALVE}; if the tool does not take a where filter, skip this call")
-        marker["windows"]["alerts"] = {"field": "created_at", "before": before}
+                 f"the archive documents of {m}, {PAGING}; {HALVE}; if the tool does not take a where filter, skip this call")
         marker["archive_months"] = archive_months(today)
     return calls, marker
 
 
 def archive_months(today: dt.date) -> list:
-    """The months whose alerts can be passing the archive age today: the cut-off's month and the two before it."""
-    d = today - dt.timedelta(days=ARCHIVE_ALERTS_DAYS)
+    """The months whose alerts or replaced research results can be passing their archive age today: the month of
+    the nearer cut-off and the three before it."""
+    d = today - dt.timedelta(days=min(ARCHIVE_ALERTS_DAYS, RESULTS_KEEP_DAYS))
     out = []
-    for _ in range(3):
+    for _ in range(4):
         out.append(d.strftime("%Y-%m"))
         d = d.replace(day=1) - dt.timedelta(days=1)
     return out

@@ -2039,9 +2039,9 @@ document.addEventListener("pointerup", ptrUp, true); document.addEventListener("
   setInterval(() => { maybeAutoRetry(); renderRunbar(); renderChips(); }, 30000);
   let healthSig = "";  // re-render when a run's status changes with the clock (due → running → late → backup)
   setInterval(() => { const sig = runHealth().items.map((i) => i.state).join(","); if (sig !== healthSig) { healthSig = sig; rerender(); } }, 60000);
-  db.collection("research").limit(400).onSnapshot((s) => { S.research = list(s); rerender(); }, onErr("research"));
+  db.collection("research").orderBy("created_at", "desc").limit(400).onSnapshot((s) => { S.research = list(s); rerender(); }, onErr("research"));
   db.collection("learning").limit(60).onSnapshot((s) => { S.learning = Object.fromEntries(list(s).map((d) => [d.id, d])); rerender(); }, onErr("learning record"));
-  db.collection("research_results").orderBy("tested_at", "desc").limit(400).onSnapshot((s) => { S.results = list(s); rerender(); }, onErr("research results"));
+  db.collection("research_results").orderBy("tested_at", "desc").limit(600).onSnapshot((s) => { S.results = list(s); rerender(); }, onErr("research results"));
   db.collection("journal").orderBy("date", "desc").limit(60).onSnapshot((s) => { S.journal = list(s); rerender(); }, onErr("journal"));
   db.doc("strategy/params").onSnapshot((d) => { S.params = d.exists ? d.data() : null; rerender(); }, onErr("strategy params"));
   // Nov 28, 2026: the report can continue in detail documents (engine/bigdoc.py); the cards read the merged report

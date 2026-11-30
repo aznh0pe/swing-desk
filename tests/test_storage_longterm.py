@@ -189,8 +189,11 @@ def test_the_plan_asks_for_old_alerts_only_once_any_exist():
     late, marker = EX.plan("housekeeping", URL, "/tmp/x", dt.date(2027, 4, 10))
     old = [c for c in late if 'collection "alerts"' in c]
     assert len(old) == 1 and '[["created_at", "<", "2026-12-11"]]' in old[0] and '"limit": 100' in old[0]
-    assert [m for m in ("2026-12", "2026-11", "2026-10") if any(f'["month", "==", "{m}"]' in c and 'collection "archive"' in c for c in late)] \
-        == ["2026-12", "2026-11", "2026-10"] == marker["archive_months"]
+    months = ["2027-01", "2026-12", "2026-11", "2026-10"]             # nearer cut-off (90 days) and the three before
+    assert [m for m in months if any(f'["month", "==", "{m}"]' in c and 'collection "archive"' in c for c in late)] == months \
+        == marker["archive_months"]
+    between, mk = EX.plan("housekeeping", URL, "/tmp/x", dt.date(2027, 2, 10))     # day 97: results can be old, alerts not yet
+    assert not any('collection "alerts"' in c for c in between) and sum('collection "archive"' in c for c in between) == 4
     learn = EX.plan("learning", URL, "/tmp/x", dt.date(2026, 12, 15))[0]
     assert any('collection "journal"' in c and '["date", ">=", "2026-12-01"]' in c for c in learn)
 
@@ -375,3 +378,52 @@ def test_housekeeping_pins_deletes_even_though_exported_files_carry_no_version(t
                    ("delete", "alerts", "olda"): "VERSION_OF_alerts/olda"}
     assert W.main(["show", str(tmp_path / "o" / "writes.json")]) == 0
     assert 'where an if_version reads "VERSION_OF_<collection>/<doc>", put in that document\'s version' in capsys.readouterr().out
+
+
+# ----------------------------------------------------------------------------- research results a newer one has replaced
+
+def _result(d, idea, stamp, verdict="watch", **extra):
+    day = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}"
+    _raw(d, "research_results", f"{idea}-{stamp}", idea_id=idea, tested_at=f"{day}T15:30:00-08:00", verdict=verdict,
+         train={"win_rate": 0.71, "trades": 400}, oos={"win_rate": 0.66, "trades": 120},
+         by_condition={"x": "y" * 1500}, yearly={"x": "y" * 1000}, checks=["c" * 80] * 10, **extra)
+
+
+def test_only_results_replaced_by_a_newer_one_and_older_than_90_days_are_archived(tmp_path):
+    now = dt.datetime(2027, 4, 10, 15, 30, tzinfo=cal.PT)                # cut-off 2027-01-10
+    hk, st = _hk(tmp_path / "hk", now), tmp_path / "st"
+    _result(st, "R_A", "20261201-1530", "candidate")                     # replaced, old: archive
+    _result(st, "R_A", "20261220-1016")                                  # replaced, old: archive
+    _result(st, "R_A", "20270301-1016", "rejected")                      # the idea's latest: stays
+    _result(st, "R_B", "20261105-1556")                                  # old but the only (latest) result of R_B: stays
+    _result(st, "R_C", "20270201-1016"); _result(st, "R_C", "20270320-1016")      # replaced but younger than 90 days: stays
+    assert sorted(HK.superseded_results(st, now)) == ["R_A-20261201-1530", "R_A-20261220-1016"]
+    docs, dels, rep = HK.archive_results(hk, st, now)
+    assert dels == [] and rep["archived"] == 2 and [d["id"] for d, v in docs] == ["results-2026-12-01"] and docs[0][1] is None
+    row = docs[0][0]["rows"][0]
+    assert row["id"] == "R_A-20261201-1530" and row["idea_id"] == "R_A" and row["verdict"] == "candidate"
+    assert row["train"] == {"win_rate": 0.71, "trades": 400} and "by_condition" not in row and "yearly" not in row
+    _raw(hk, "archive", "results-2026-12-01", **{k: v for k, v in docs[0][0].items() if k != "id"})   # now in the database
+    docs2, dels2, rep2 = HK.archive_results(hk, st, now)
+    assert docs2 == [] and [(d["doc_id"], d["if_version"]) for d in dels2] == [
+        ("R_A-20261201-1530", "VERSION_OF_research_results/R_A-20261201-1530"),
+        ("R_A-20261220-1016", "VERSION_OF_research_results/R_A-20261220-1016")]
+    alerts_docs, alerts_dels, _ = HK.archive_alerts(hk, st, now)         # the two kinds share months, never documents
+    assert alerts_docs == [] and alerts_dels == []
+
+
+def test_results_are_untouched_until_the_plan_exports_the_archive(tmp_path, capsys, monkeypatch):
+    now = dt.datetime(2026, 12, 15, 15, 30, tzinfo=cal.PT)               # before day 90: the plan has no archive calls
+    monkeypatch.setattr(cal, "now_pt", lambda: now)
+    st = tmp_path / "st"
+    _result(st, "R_A", "20260101-1530"); _result(st, "R_A", "20261201-1530")
+    (tmp_path / "hk").mkdir()
+    HK.main(["--hk", str(tmp_path / "hk"), "--state", str(st), "--out", str(tmp_path / "o")])
+    assert "replaced research results" not in capsys.readouterr().out
+    assert json.loads((tmp_path / "o" / "writes.json").read_text()) == []
+
+
+def test_the_dashboard_reads_the_newest_research_first():
+    html = (ROOT / "dashboard" / "index.html").read_text()
+    assert 'db.collection("research").orderBy("created_at", "desc").limit(400)' in html
+    assert 'db.collection("research_results").orderBy("tested_at", "desc").limit(600)' in html
