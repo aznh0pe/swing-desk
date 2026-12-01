@@ -69,6 +69,7 @@ def _verdicts(news: list[str], today: dt.date | None = None) -> tuple[dict, dict
 
 SEVERITY = {"clean": 0, "unverified": 0, "caution": 1, "avoid": 2}
 POSITION_NEWS_ISSUE = "News not verified on open position"
+POSITION_NEWS_FRESH_DAYS = 7
 # Version of the verdict rules in the scan prompts. Verdicts given under older rules are not carried
 # forward (v1 marked sector selloffs as caution; v2 judges company-specific news only).
 NEWS_RULES = 2
@@ -414,6 +415,26 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
                                   + ("" if not deep else " These are positions or orders and must not be left unverified "
                                      "while any of their queries is unrun: " + "; ".join(
                                          f"{tk}: " + " | ".join(f'"{q}"' for q in qs) for tk, qs in deep.items()) + "."))
+    # Dec 1, 2026 (12:27 PM pre-close): runs stopped at the first dated item, and cached quote pages put weeks-old
+    # items first (ALLE read through Nov 5, RBLX Nov 17, XMTR Nov 6). A held stock whose newest item read is more than
+    # POSITION_NEWS_FRESH_DAYS old goes back for its remaining queries, under NEWS_UNVERIFIED (the key every scan prompt
+    # acts on). Its verdict stands if nothing newer turns up.
+    held = {str(p.get("ticker", "")).upper() for p in scan.get("positions") or []}
+    names_ = scan.get("news_names") or {}
+    stale = {}
+    for tk in plan_tk:
+        if tk in held and (names_.get(tk) or [None, "stock"])[1] != "etf" and tk in verdicts \
+                and verdicts[tk][0] != "unverified" and through.get(tk) and _today:
+            d = through[tk] if isinstance(through[tk], dt.date) else dt.date.fromisoformat(str(through[tk])[:10])
+            if (_today - d).days > POSITION_NEWS_FRESH_DAYS:
+                stale[tk] = d.isoformat()
+    if stale:
+        msg = ("Newer news may exist for these positions, because the newest item you read is more than "
+               f"{POSITION_NEWS_FRESH_DAYS} days old: " + ", ".join(f"{tk} (newest read {d})" for tk, d in stale.items())
+               + ". For each, run its queries in news_plan.json that you haven't run (extended mode) and give the verdict "
+               "with the newest dated item you find. If nothing newer turns up, send the same verdict again: it stands "
+               "and is not unverified.")
+        res["NEWS_UNVERIFIED"] = (res["NEWS_UNVERIFIED"] + " " + msg) if res.get("NEWS_UNVERIFIED") else msg
     return res
 
 

@@ -17,10 +17,10 @@ def _prompts():
 
 
 def test_the_plan_has_three_queries_with_the_name_ticker_month_one_second():
-    # Dec 1, 2026: the undated name + ticker query comes first (quote pages list dated headlines); the name + ticker +
-    # month query stays second
+    # Dec 1, 2026: name + ticker + month first (the undated one second: alone first it stopped runs at stale cached
+    # quote pages)
     q = scan.news_queries("GE HealthCare", "GEHC", "2026-11-25")
-    assert q == ["GE HealthCare GEHC stock news", "GE HealthCare GEHC news November 2026",
+    assert q == ["GE HealthCare GEHC news November 2026", "GE HealthCare GEHC stock news",
                  "GEHC stock latest news headlines November 25, 2026"]
 
 

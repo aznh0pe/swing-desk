@@ -1926,11 +1926,15 @@ def news_queries(name: str, tk: str, session_day, deep: bool = False) -> list[st
         d = cal.now_pt().date()
     month, day = d.strftime("%B %Y"), f"{d.strftime('%B')} {d.day}, {d.year}"
     prev = (d.replace(day=1) - dt.timedelta(days=1)).strftime("%B %Y")
-    recent = prev if d.day <= EARLY_MONTH_DAYS else month
-    q = [f"{name} {tk} stock news", f"{name} {tk} news {recent}", f"{tk} stock latest news headlines {day}"]
+    early = d.day <= EARLY_MONTH_DAYS
+    # Dec 1, 2026 (12:27 PM): the prompt's rule is "stop at the first query that shows a dated headline", and with the
+    # undated query first the runs stopped at cached quote pages weeks old (ALLE read through Nov 5, XMTR Nov 6). So
+    # the first query names the recent month(s) and the undated one comes second.
+    q = [f"{name} {tk} news {prev + ' ' + month if early else month}", f"{name} {tk} stock news",
+         f"{tk} stock latest news headlines {day}"]
     if deep:
-        q += [f"{name} {tk} news {month if recent == prev else prev}", f"{name} stock news {month}",
-              f"{name} press release {recent}", f"{name} {tk} analyst rating price target", f"{tk} stock news today"]
+        q += [f"{name} stock news {month}", f"{name} {tk} news {month if early else prev}",
+              f"{name} press release {month}", f"{name} {tk} analyst rating price target", f"{tk} stock news today"]
     out = []
     for x in q:
         if x not in out:

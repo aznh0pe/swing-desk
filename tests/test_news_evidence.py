@@ -57,7 +57,7 @@ def test_the_plan_lists_every_position_with_no_cap_and_puts_etfs_apart():
     assert tks[-2:] == ["PLACED", "NEWCO"] and "LATER" not in tks                        # placed, then today's featured orders
     assert [e["ticker"] for e in plan["etfs"]] == etfs                                   # ETFs: no company news to search
     snow = next(i for i in plan["items"] if i["ticker"] == "SNOW")
-    assert snow["queries"][:3] == ["SNOW Corp SNOW stock news", "SNOW Corp SNOW news November 2026",
+    assert snow["queries"][:3] == ["SNOW Corp SNOW news November 2026", "SNOW Corp SNOW stock news",
                                    "SNOW stock latest news headlines November 23, 2026"]
     assert snow["deep"] is True and len(snow["queries"]) == 8
     assert "never clean" in plan["how"]
@@ -230,3 +230,19 @@ def test_a_position_left_unverified_is_a_run_problem_and_names_its_unrun_searche
     assert not any(t.startswith(pp.POSITION_NEWS_ISSUE) for t in doc2.get("run_issues") or [])
     assert "NEWS_UNVERIFIED" not in res2 and doc2["position_news_status"][s[0]]["status"] == "clean"
     assert doc2["position_news_status"]["XLF"] == {"status": "etf"}      # an ETF is never a news failure
+
+
+def test_a_position_judged_on_an_old_item_is_sent_back_for_newer_news(premarket):
+    """Dec 1, 2026 (12:27 PM): ALLE was judged on a Nov 5 item from a cached quote page. A held stock whose newest item
+    read is more than a week old goes back for its remaining queries; the verdict itself stands (not unverified)."""
+    s = premarket["stocks"]
+    news = [f"{s[0]}=clean@2026-10-20:Old conference notice"] + \
+           [f"{t}=clean@2026-11-04:Routine news" for t in s[1:] + [premarket["placed"], premarket["featured"]]]
+    out, _, res = _run(premarket, "o4", news)
+    doc = json.loads((out / "scan.json").read_text())["scan"]
+    assert f"{s[0]} (newest read 2026-10-20)" in res["NEWS_UNVERIFIED"] and "it stands" in res["NEWS_UNVERIFIED"]
+    assert doc["position_news_status"][s[0]]["status"] == "clean" and s[0] not in doc["news_unverified"]
+    assert not any(t.startswith(pp.POSITION_NEWS_ISSUE) for t in doc.get("run_issues") or [])
+    # a fresh verdict sends nothing back
+    out, _, res = _run(premarket, "o5", [f"{t}=clean@2026-11-04:Routine news" for t in s + [premarket["placed"], premarket["featured"]]])
+    assert "NEWS_UNVERIFIED" not in res

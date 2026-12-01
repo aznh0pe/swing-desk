@@ -8,10 +8,11 @@ from engine import scan
 
 def test_early_in_a_month_the_searches_ask_for_the_month_that_has_news():
     q = scan.news_queries("Gen Digital", "GEN", "2026-12-01")
-    assert q == ["Gen Digital GEN stock news", "Gen Digital GEN news November 2026",
+    assert q == ["Gen Digital GEN news November 2026 December 2026", "Gen Digital GEN stock news",
                  "GEN stock latest news headlines December 1, 2026"]
     late = scan.news_queries("Gen Digital", "GEN", "2026-12-15")
-    assert late[1] == "Gen Digital GEN news December 2026"
+    assert late[0] == "Gen Digital GEN news December 2026"
+    assert scan.news_queries("Gen Digital", "GEN", "2027-01-04")[0] == "Gen Digital GEN news December 2026 January 2027"
 
 
 def test_what_you_hold_gets_the_long_ladder_and_setups_keep_three():
