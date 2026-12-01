@@ -1861,12 +1861,25 @@ def news_order(entries: list[dict], n: int = 10) -> list[str]:
 # search found dated November headlines for all four in its result text (dated headline lists on quote pages,
 # datelines, publish dates). So the plan now carries three queries, that one second, and the date printed in a
 # search result counts as the headline's date: opening an article is an extra, never a requirement.
-NEWS_HOW = ("Check every item in order. Run its queries in order and stop at the first that shows a dated headline about "
-            "the company. A date printed in the search result itself (a dated headline list, a dateline such as "
+# Dec 1, 2026: the 5:21 AM pre-market check left GEN, an open position, unverified. All three of its queries named
+# "December 2026" on the 1st of the month, when almost nothing is dated December yet, and they returned quote pages,
+# filings and a dividend notice. From the chat, "Gen Digital GEN stock news" (no month) returned quote pages with
+# dated headline lists on the first try (MarketWatch, Mon Nov 30; Zacks, about Nov 27). So every plan starts with
+# that undated query, asks for the previous month in the first days of a month, counts dated company items (press
+# releases, filings, dividend notices, rating changes), and anything you hold or are about to buy (DEEP_KINDS)
+# carries a longer ladder that is run to the end before it may be left unverified.
+DEEP_KINDS = ("position", "flagged order", "placed order", "featured order")
+EARLY_MONTH_DAYS = 10    # through the 10th, the previous month's news is the recent news
+NEWS_HOW = ("Check every item in order. Run its queries in order and stop at the first that shows a dated item about "
+            "the company. A date printed in the search result itself (a dated headline list on a quote page such as "
+            "'Nov 30, 2026 <headline>' or 'MarketWatch 13h' on a page dated that day, a dateline such as "
             "'CHICAGO, November 24, 2026', 'On November 25, 2026', a publish date) is that headline's date: no article "
-            "needs opening. Give each verdict with the date of the newest dated headline you read: "
-            "TICKER=clean@YYYY-MM-DD:<headline>. No dated headline after all three queries = TICKER=unverified:<what you "
-            "found>, never clean.")
+            "needs opening. A dated company item counts the same: a press release, an SEC filing with its filing date, "
+            "a dividend or buyback notice with its date, an analyst rating change with its date. Give each verdict with "
+            "the date of the newest dated item you read: TICKER=clean@YYYY-MM-DD:<headline>. An item with \"deep\": true "
+            "is something you hold or are about to buy: if its first queries find nothing dated, run every one of its "
+            "queries (WebSearch mode \"extended\") before giving up. Nothing dated about the company after all of an "
+            "item's queries = TICKER=unverified:<what you found>, never clean.")
 NEWS_GAP = 0.03          # a pre-market move this big on a position or an order means news: find it first
 _NAME_DROP = re.compile(r"\b(inc|incorporated|corp|corporation|co|company|ltd|limited|plc|holdings?|group|n\.?v|s\.?a|"
                         r"class [a-c]|common stock|ordinary shares|depositary shares|ads|adr)\b\.?", re.IGNORECASE)
@@ -1905,13 +1918,24 @@ def news_names(universe, tickers) -> dict:
     return out
 
 
-def news_queries(name: str, tk: str, session_day) -> list[str]:
+def news_queries(name: str, tk: str, session_day, deep: bool = False) -> list[str]:
+    """The searches for one ticker, best first. Three for a setup; a longer ladder (deep) for a position or an order."""
     try:
         d = cal._d(session_day)
     except Exception:
         d = cal.now_pt().date()
     month, day = d.strftime("%B %Y"), f"{d.strftime('%B')} {d.day}, {d.year}"
-    return [f"{name} stock news {month}", f"{name} {tk} news {month}", f"{tk} stock latest news headlines {day}"]
+    prev = (d.replace(day=1) - dt.timedelta(days=1)).strftime("%B %Y")
+    recent = prev if d.day <= EARLY_MONTH_DAYS else month
+    q = [f"{name} {tk} stock news", f"{name} {tk} news {recent}", f"{tk} stock latest news headlines {day}"]
+    if deep:
+        q += [f"{name} {tk} news {month if recent == prev else prev}", f"{name} stock news {month}",
+              f"{name} press release {recent}", f"{name} {tk} analyst rating price target", f"{tk} stock news today"]
+    out = []
+    for x in q:
+        if x not in out:
+            out.append(x)
+    return out
 
 
 def _pm_gap(p: dict):
@@ -1941,7 +1965,9 @@ def news_plan(scan_doc: dict, entries: list[dict], n: int = 10) -> dict:
         if ty == "etf":
             etfs.append({"ticker": tk, "kind": kind})
             return
-        items.append({"ticker": tk, "name": nm, "kind": kind, "why": why, "queries": news_queries(nm, tk, day)})
+        deep = kind in DEEP_KINDS
+        items.append({"ticker": tk, "name": nm, "kind": kind, "why": why, "deep": deep,
+                      "queries": news_queries(nm, tk, day, deep)})
 
     pos = list(scan_doc.get("positions") or [])
     for p in sorted(pos, key=lambda p: -abs(_pm_gap(p) or 0)):

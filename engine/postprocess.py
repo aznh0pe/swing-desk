@@ -68,6 +68,7 @@ def _verdicts(news: list[str], today: dt.date | None = None) -> tuple[dict, dict
 
 
 SEVERITY = {"clean": 0, "unverified": 0, "caution": 1, "avoid": 2}
+POSITION_NEWS_ISSUE = "News not verified on open position"
 # Version of the verdict rules in the scan prompts. Verdicts given under older rules are not carried
 # forward (v1 marked sector selloffs as caution; v2 judges company-specific news only).
 NEWS_RULES = 2
@@ -176,6 +177,7 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
     except Exception:
         _today = None
     verdicts, through = _verdicts(news, _today)
+    names_ = scan.get("news_names") or {}
     # a later check of the same session never softens an earlier caution or avoid (win rate first)
     kept_prior = []
     for tk, (kind, note) in prior_verdicts(state, scan.get("session_day")).items():
@@ -337,6 +339,18 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
         t = " ".join(str(t).split())[:400]
         if t and t not in scan.setdefault("run_issues", []):
             scan["run_issues"].append(t)
+    # Dec 1, 2026: an open position whose news could not be verified is a failed step, never a quiet line in the
+    # email: it is a run problem (red banner, headline, phone alert) until a check reads its news. Recomputed on every
+    # call, so a retry that reads it clears it.
+    scan["run_issues"] = [t for t in scan.get("run_issues") or [] if not str(t).startswith(POSITION_NEWS_ISSUE)]
+    if verdicts:
+        held = [str(p.get("ticker", "")).upper() for p in scan.get("positions") or []]
+        bad = [tk for tk in held if (names_.get(tk) or [None, "stock"])[1] != "etf"
+               and (tk not in verdicts or verdicts[tk][0] == "unverified")]
+        if bad:
+            scan["run_issues"].append(f"{POSITION_NEWS_ISSUE} {', '.join(bad)}: no dated item about the company was found "
+                                      "after its searches. Read the headlines yourself before acting, and tell Claude in "
+                                      "the Swing Desk chat so the check is fixed.")
     if kept_prior:
         scan["news_kept_from_earlier"] = sorted(kept_prior)
     if ctx:
@@ -389,10 +403,17 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
                                      "verdicts (earlier ones included). A ticker with no dated headline gets TICKER=unverified:<why>.")
     unv = [t for t in plan_tk if t in verdicts and verdicts[t][0] == "unverified"]
     if unv:
+        deep = {i["ticker"]: i["queries"] for i in plan["items"] if i.get("deep") and i["ticker"] in unv}
         res["NEWS_UNVERIFIED"] = (f"No dated headline backs the verdict on: {' '.join(unv)}. They show as not verified in the "
                                   "email and on the dashboard. Run every query in news_plan.json for them that you haven't run (with "
                                   "WebSearch mode \"extended\" if the tool takes a mode); a date printed in a search "
-                                  "result counts, so no article has to open. Only then settle for unverified.")
+                                  "result counts, so no article has to open. A dated company item counts too: a press "
+                                  "release, an SEC filing with its filing date, a dividend notice with its date, an analyst "
+                                  "rating change with its date, a quote page's dated headline list. Only then settle for "
+                                  "unverified."
+                                  + ("" if not deep else " These are positions or orders and must not be left unverified "
+                                     "while any of their queries is unrun: " + "; ".join(
+                                         f"{tk}: " + " | ".join(f'"{q}"' for q in qs) for tk, qs in deep.items()) + "."))
     return res
 
 

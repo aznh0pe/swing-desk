@@ -57,8 +57,9 @@ def test_the_plan_lists_every_position_with_no_cap_and_puts_etfs_apart():
     assert tks[-2:] == ["PLACED", "NEWCO"] and "LATER" not in tks                        # placed, then today's featured orders
     assert [e["ticker"] for e in plan["etfs"]] == etfs                                   # ETFs: no company news to search
     snow = next(i for i in plan["items"] if i["ticker"] == "SNOW")
-    assert snow["queries"] == ["SNOW Corp stock news November 2026", "SNOW Corp SNOW news November 2026",
-                               "SNOW stock latest news headlines November 23, 2026"]
+    assert snow["queries"][:3] == ["SNOW Corp SNOW stock news", "SNOW Corp SNOW news November 2026",
+                                   "SNOW stock latest news headlines November 23, 2026"]
+    assert snow["deep"] is True and len(snow["queries"]) == 8
     assert "never clean" in plan["how"]
 
 
@@ -207,3 +208,25 @@ def test_the_dashboard_card_says_whether_the_news_was_read():
     assert not errs, errs
     assert got["AAA"].startswith("News not verified") and "only quote pages" in got["AAA"]
     assert got["BBB"].startswith("News read") and "Headlines through" in got["BBB"] and "New contract" in got["BBB"]
+
+
+def test_a_position_left_unverified_is_a_run_problem_and_names_its_unrun_searches(premarket):
+    """Dec 1, 2026 (GEN): a position whose news can't be verified is a failed step: a run problem in the email
+    headline and on the dashboard, and the result lists every search still to run for it."""
+    s = premarket["stocks"]
+    news = [f"{s[0]}=unverified:three searches returned only quote pages"] + \
+           [f"{t}=clean@2026-11-04:Routine news" for t in s[1:] + [premarket["placed"], premarket["featured"]]]
+    out, _, res = _run(premarket, "o3", news)
+    doc = json.loads((out / "scan.json").read_text())["scan"]
+    assert [t for t in doc["run_issues"] if t.startswith(pp.POSITION_NEWS_ISSUE)] == [
+        f"{pp.POSITION_NEWS_ISSUE} {s[0]}: no dated item about the company was found after its searches. Read the "
+        "headlines yourself before acting, and tell Claude in the Swing Desk chat so the check is fixed."]
+    assert "⚠ 1 run problem" in scan.email_headline(doc)
+    assert "must not be left unverified" in res["NEWS_UNVERIFIED"] and f"{s[0]}: \"" in res["NEWS_UNVERIFIED"]
+    # the retry reads the news: the problem clears on the same output
+    res2 = pp.apply(str(out), [f"{t}=clean@2026-11-04:Routine news" for t in s + [premarket["placed"], premarket["featured"]]],
+                    state_dir=str(premarket["st"]))
+    doc2 = json.loads((out / "scan.json").read_text())["scan"]
+    assert not any(t.startswith(pp.POSITION_NEWS_ISSUE) for t in doc2.get("run_issues") or [])
+    assert "NEWS_UNVERIFIED" not in res2 and doc2["position_news_status"][s[0]]["status"] == "clean"
+    assert doc2["position_news_status"]["XLF"] == {"status": "etf"}      # an ETF is never a news failure

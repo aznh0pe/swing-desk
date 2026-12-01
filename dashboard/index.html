@@ -539,8 +539,16 @@ function positionNews(t) {
 // headline found), an ETF (no company news), or not checked by that run. Never shown as checked without a date.
 function positionNewsStatus(t) {
   const tk = String(t.ticker || "").toUpperCase();
-  const sc = S.scans.find((x) => x.status !== "failed" && x.status !== "closed" && x.position_news_status && x.position_news_status[tk]);
-  return sc ? { ...sc.position_news_status[tk], at: sc.started_at } : null;
+  const ok = (x) => x.status !== "failed" && x.status !== "closed" && x.position_news_status && x.position_news_status[tk];
+  const sc = S.scans.find(ok);
+  if (!sc) return null;
+  const n = { ...sc.position_news_status[tk], at: sc.started_at };
+  // Dec 1, 2026: when the newest check couldn't read a position's news, say when it was last read and what it said
+  if (n.status === "unverified" || n.status === "not_checked") {
+    const prev = S.scans.find((x) => ok(x) && x !== sc && x.position_news_status[tk].status === "clean");
+    if (prev) n.last = { ...prev.position_news_status[tk], at: prev.started_at };
+  }
+  return n;
 }
 function newsStatusLine(t) {
   const n = positionNewsStatus(t);
@@ -549,7 +557,8 @@ function newsStatusLine(t) {
   if (n.status === "clean") return `<div class="small" data-news-status="clean"><span class="pill good">News read</span> Headlines through ${esc(dShort(n.through))}: nothing material${n.note ? ` (newest: ${esc(n.note)})` : ""} · ${when} check</div>`;
   if (n.status === "etf") return `<div class="small muted" data-news-status="etf">ETF: no company news to read (market risk only).</div>`;
   const why = n.status === "unverified" ? `no dated headline was found${n.note ? ` (${esc(n.note)})` : ""}` : "this position was not checked";
-  return `<div class="small" data-news-status="${esc(n.status)}"><span class="pill crit">News not verified</span> ${why} by the ${when} check. Read the headlines yourself before acting.</div>`;
+  const last = n.last ? ` Last read: headlines through ${esc(dShort(n.last.through))}, nothing material${n.last.note ? ` (newest: ${esc(n.last.note)})` : ""} · ${dtShort(n.last.at)} check.` : "";
+  return `<div class="small" data-news-status="${esc(n.status)}"><span class="pill crit">News not verified</span> ${why} by the ${when} check.${last} Read the headlines yourself before acting.</div>`;
 }
 // The news on a position, laid out to be read at a glance: the verdict, then what it means for the trade, then why.
 const NV_ICON = {
