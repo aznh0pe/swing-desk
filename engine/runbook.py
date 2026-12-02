@@ -12,9 +12,10 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
 - **Dashboard** (a Claude artifact) with its database: alerts, scans, positions (trades), the money ledger, the
   journal, the strategy parameters and backtest report, the research log and its index, the lessons registry.
 - **Vaults** (one artifact with its own database per year, engine/vault.py: Vault 1 holds Dec 2026 through 2027,
-  Vaults 2-10 hold 2028-2036 and were made in advance): the desk's history and its weekly backups, written once and
-  never edited. Each status page shows what it holds; meta/vault has the vault's window and tally. On Jan 1 the next
-  vault takes over by itself; the daily review asks for more vaults 180 days before the last window ends.
+  Vault 2 2028 and Vault 3 2029; three years are kept ready): the desk's history and its weekly backups, written once
+  and never edited. Each status page shows what it holds; meta/vault has the vault's window and tally. On Jan 1 the
+  next vault takes over by itself; the daily review asks for more vaults 180 days before the last window ends, and
+  until one is made the last vault keeps taking history (its tally warns at 45%).
 - **Engine** (Python): scanner, grader, learning review, research, recalibration, exports, housekeeping, project
   docs. Published with the dashboard as engine/<file>.py.txt (the publisher refuses .py); every run loads that
   copy first. The repository (aznh0pe/swing-desk, public: code, prompts, research specs, never trades, alerts or

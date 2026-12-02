@@ -9,9 +9,13 @@ read (recent records, the research index, the digests); the vault keeps everythi
 Each vault holds one calendar year (Vault 1: Dec 2026 through 2027), well under half of its size at the capacity
 model's deliberately high rates, and the next one takes over on Jan 1 by itself: current() picks the vault whose
 window holds today, and active() adds the previous one for the first RECENT_DAYS of a year, so housekeeping still
-reads back (and then deletes the originals of) what it wrote there in the last days of December. Ten vaults were
-made in advance on Dec 1, 2026 (through 2036); the daily storage line asks for more from VAULT_LEAD_DAYS before the
-last window ends (engine/capacity.py dated_due). Nothing already written ever moves.
+reads back (and then deletes the originals of) what it wrote there in the last days of December. Three years of vaults
+are kept ready (through 2029; the owner, Dec 1, 2026: ten made in advance were too many, three years out is fine);
+the daily storage line asks for more from VAULT_LEAD_DAYS before the last window ends (engine/capacity.py
+dated_due), and if none is made in time the last vault simply keeps taking history (current() falls back to it;
+one year fills a little over half of a vault at the capacity model's deliberately high rates, and its tally
+warns at VAULT_SHARE * 0.75). Nothing already written
+ever moves.
 """
 import datetime as _dt
 
@@ -22,20 +26,6 @@ VAULTS = [
      "slug": "20326af9-0e79-4b64-8425-37907e16b2cb", "started": "2028-01-01", "until": "2028-12-31"},
     {"name": "Swing Desk Vault 3", "url": "https://claude.ai/artifact/S6AyEg2vLgWTAp7vTfuMNf",
      "slug": "cb2d544e-7f62-483f-b6ec-eb4b3b5e01b8", "started": "2029-01-01", "until": "2029-12-31"},
-    {"name": "Swing Desk Vault 4", "url": "https://claude.ai/artifact/3rWbgnMXq3BJbGRDHxcEGF",
-     "slug": "171bf665-76a1-4f0f-be2d-72f40e8ce830", "started": "2030-01-01", "until": "2030-12-31"},
-    {"name": "Swing Desk Vault 5", "url": "https://claude.ai/artifact/GZ2VfhaHXtgbk1bGRZNfoN",
-     "slug": "7df1cd29-54b2-4807-8841-75f7fc90dce1", "started": "2031-01-01", "until": "2031-12-31"},
-    {"name": "Swing Desk Vault 6", "url": "https://claude.ai/artifact/CU7u8tX7ZQ7so7RHo1sy3s",
-     "slug": "5cdddbd0-392e-4a45-a824-1bc3d99c5916", "started": "2032-01-01", "until": "2032-12-31"},
-    {"name": "Swing Desk Vault 7", "url": "https://claude.ai/artifact/RUHgayR6tsokXAfUQRpvAu",
-     "slug": "c62ab0ca-bbce-4f04-8c8b-e5cc7accfbaa", "started": "2033-01-01", "until": "2033-12-31"},
-    {"name": "Swing Desk Vault 8", "url": "https://claude.ai/artifact/TCYL5G4tUi3U8eRCKy1rho",
-     "slug": "d42a17fe-1a70-4309-844d-cd856d79b5a2", "started": "2034-01-01", "until": "2034-12-31"},
-    {"name": "Swing Desk Vault 9", "url": "https://claude.ai/artifact/BJ4pvjyDDniAcX8Q2eExjU",
-     "slug": "535d6384-b0a7-4107-b4fd-ee1e57e1ea93", "started": "2035-01-01", "until": "2035-12-31"},
-    {"name": "Swing Desk Vault 10", "url": "https://claude.ai/artifact/KdBEmeuwrTJUgC8vbpfFaB",
-     "slug": "96d194a4-1b0c-4b19-85de-6f6f10ec905c", "started": "2036-01-01", "until": "2036-12-31"},
 ]
 VAULT_SHARE = 0.6        # a vault is never planned past this share of its size (one year is well under half)
 VAULT_LEAD_DAYS = 180    # the storage line asks for more vaults this long before the last window ends
