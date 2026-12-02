@@ -232,3 +232,20 @@ def test_entries_written_to_last_years_vault_are_seen_in_january(tmp_path):
     (prev / "archive" / f"{doc['id']}.json").write_text(json.dumps({"id": doc["id"], "data": doc, "version": 1}))
     vb.mkdir(parents=True)
     assert DC.vault_saved(vb) == {"k1"}
+
+
+def test_the_chat_adds_a_journal_and_an_operations_entry_in_one_run(tmp_path, capsys):
+    desk = Desk(tmp_path)
+    day = dt.date(2027, 3, 1)
+    desk.run(tmp_path, day, [_entry(day)])
+    desk.run(tmp_path, day, [_entry(day, title="Ops start")], doc="ops")
+    capsys.readouterr()
+    (tmp_path / "j.md").write_text(_entry(day, kb=1, title="Chat note"))
+    (tmp_path / "o.md").write_text(_entry(day, kb=1, title="A change"))
+    DC.main(["add", "--state", str(desk.st), "--entry", str(tmp_path / "j.md"), "--doc", "journal", "--ops-entry",
+             str(tmp_path / "o.md"), "--out", str(tmp_path / "oo"), "--files", str(tmp_path / "ff"), "--today", day.isoformat()])
+    printed = capsys.readouterr().out
+    assert printed.count("SAVE PROJECT DOC") == 2
+    desk.apply(tmp_path / "oo")
+    assert any("Chat note" in e["title"] for e in AR.rows(desk.stored("journal")))
+    assert any("A change" in e["title"] for e in AR.rows(desk.stored("ops")))

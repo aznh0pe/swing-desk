@@ -1,7 +1,7 @@
 """The project docs the desk keeps for the owner, written by the engine so they stay small for years.
 
     python3 -m engine.docs daily  --state <dir> --entry <file.md> [--doc journal] --out <dir> --files <working folder>
-    python3 -m engine.docs add    --state <dir> --entry <file.md> --doc journal|ops --out <dir> --files <working folder>
+    python3 -m engine.docs add    --state <dir> --entry <file.md> --doc journal|ops [--ops-entry <file.md>] --out <dir> --files <working folder>
     python3 -m engine.docs render --state <dir> --out <dir> --files <working folder>
     python3 -m engine.docs seed   --journal-text <file> --ops-text <file> --out <dir> --files <working folder>
 
@@ -327,6 +327,7 @@ def main(argv=None):
     ap.add_argument("cmd", choices=["daily", "add", "render", "seed"])
     ap.add_argument("--state", default=None)
     ap.add_argument("--entry", action="append", default=[])
+    ap.add_argument("--ops-entry", action="append", default=[], help="entries for the Operations doc in the same run")
     ap.add_argument("--doc", default="journal", choices=sorted(DOCS))
     ap.add_argument("--journal-text", default=None)
     ap.add_argument("--ops-text", default=None)
@@ -342,6 +343,8 @@ def main(argv=None):
         lines = write_out(res, a.out, a.files, render_all=True)
     else:
         new = {a.doc: [pathlib.Path(f).read_text() for f in a.entry]} if a.entry else {}
+        if a.ops_entry:                          # both docs from one export, so neither write is pinned to a stale version
+            new.setdefault("ops", []).extend(pathlib.Path(f).read_text() for f in a.ops_entry)
         res = update(a.state, new, today, vault_dir=a.vault)
         lines = write_out(res, a.out, a.files, render_all=(a.cmd == "render"))
     n = {k: len(AR.rows(d)) for k, (d, v, ch, ex) in res["docs"].items()}
