@@ -38,3 +38,15 @@ Other prompts are unchanged.
 Same day, the pre-close scan got the same "already done?" step (`PRECLOSE_GUARD`, from 12:15 PM), schedule unchanged:
 - [x] preclose          trig_015vu682N2v147NyT2kAdSLJ  12:25 PM PT, prompt regenerated
 - [x] backup preclose   trig_01G67H8Efdaw2V1wPGevQH4X  12:38 PM PT, prompt regenerated
+
+## Dec 1, 2026: long-term foundation (vault housekeeping, engine-written project docs, weekly principles)
+
+Only these four prompts changed (daily review step 6 reads the principles, step 7 sends vault chunks to the
+vault, step 8 writes the project docs through engine.docs; the recalibration's new step 6b distils the lessons
+into learning/principles). All updated from the chat with the exact text of ops/generated, 7:27-7:55 PM PT.
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
+- [x] weekly          trig_01QZiuM65EDHm187zYcSY7Kk
+- [x] backup weekly   trig_01XCwqgr1TMFQuHDDY1drXFa
+The project docs were moved into the database by a one-off run the same night (receipt runs/chat-20261201-docs-seed);
+until a doc is seeded, engine.docs never replaces it (NOT SEEDED is reported instead).
