@@ -208,3 +208,27 @@ def test_an_unseeded_doc_is_never_replaced_by_one_days_entry(tmp_path, capsys):
     assert "SAVE PROJECT DOC" not in printed and "NOT SEEDED: docs/journal" in printed and "Add to ISSUES" in printed
     chunks = json.loads((tmp_path / "o" / "writes.json").read_text())
     assert [(w["collection"], w["doc_id"], w.get("if_version")) for c in chunks for w in c] == [("docs", "journal", None)]
+
+
+def test_a_new_runbook_re_renders_the_operations_doc_on_the_next_run(tmp_path, capsys, monkeypatch):
+    desk = Desk(tmp_path)
+    day = dt.date(2027, 3, 1)
+    desk.run(tmp_path, day, [_entry(day)], doc="ops")                        # seeds docs/ops
+    out, files = desk.run(tmp_path, day + dt.timedelta(days=1), [])           # nothing new: nothing written
+    assert json.loads((out / "writes.json").read_text()) == []
+    from engine import runbook as RB
+    monkeypatch.setattr(RB, "RUNBOOK", RB.RUNBOOK + "\n- A new procedure.\n")
+    capsys.readouterr()
+    out, files = desk.run(tmp_path, day + dt.timedelta(days=2), [])
+    printed = capsys.readouterr().out
+    assert f'project_write path "{DC.DOCS["ops"]["path"]}"' in printed and "- A new procedure." in (files / "sd-ops.md").read_text()
+
+
+def test_entries_written_to_last_years_vault_are_seen_in_january(tmp_path):
+    vb = tmp_path / "hk" / "vault"
+    prev = tmp_path / "hk" / "vault_1"
+    doc = AR.with_rows({"id": "doctext-journal-2027-12-30-abcdef", "kind": "doctext", "written": "2027-12-30"}, [{"id": "k1", "text": "x"}])
+    (prev / "archive").mkdir(parents=True)
+    (prev / "archive" / f"{doc['id']}.json").write_text(json.dumps({"id": doc["id"], "data": doc, "version": 1}))
+    vb.mkdir(parents=True)
+    assert DC.vault_saved(vb) == {"k1"}

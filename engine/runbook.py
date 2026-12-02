@@ -11,9 +11,10 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
 
 - **Dashboard** (a Claude artifact) with its database: alerts, scans, positions (trades), the money ledger, the
   journal, the strategy parameters and backtest report, the research log and its index, the lessons registry.
-- **Vault** ("Swing Desk Vault 1", a second artifact with its own database, engine/vault.py): the desk's history,
-  written once and never edited. Its status page shows what it holds. A new vault is started from the chat when
-  one nears 60% of its size (the daily review warns months ahead), so the history has no end date.
+- **Vaults** (one artifact with its own database per year, engine/vault.py: Vault 1 holds Dec 2026 through 2027,
+  Vaults 2-10 hold 2028-2036 and were made in advance): the desk's history and its weekly backups, written once and
+  never edited. Each status page shows what it holds; meta/vault has the vault's window and tally. On Jan 1 the next
+  vault takes over by itself; the daily review asks for more vaults 180 days before the last window ends.
 - **Engine** (Python): scanner, grader, learning review, research, recalibration, exports, housekeeping, project
   docs. Published with the dashboard as engine/<file>.py.txt (the publisher refuses .py); every run loads that
   copy first. The repository (aznh0pe/swing-desk, public: code, prompts, research specs, never trades, alerts or
@@ -66,9 +67,18 @@ the dashboard stays the same size for decades.
 | Journal documents | 120 days | the vault |
 | Research ideas (last test over 90 days ago, not a candidate, not live) | while active | the vault, plus one row in the dashboard's research index |
 | Run receipts (runs), unused backtest detail documents | 3 days | deleted |
-| Lessons registry | the newest in learning/lessons | older ones in the lessons collection, kept |
+| Lessons registry | the newest in learning/lessons | older ones in the lessons collection and a copy in the vault, kept |
 | Journal and Operations doc entries | 10 and 30 days in the doc | one line in the year's digest (the project keeps 5 years of digests); whole in the vault |
 | Trades, ledger, parameters, backtest report, settings | always | (see open items) |
+
+Backups: every week housekeeping copies the desk's memory and money whole into the current vault
+(archive/backup-<date>-<NN>, engine/backup.py): the learning documents (lessons, principles, the learning record),
+the settings, the strategy parameters, open trades and the trades and ledger entries of the last 45 days; in the
+first week of each month every trade and ledger entry, the research ideas and the research index too. Every lesson
+document that leaves learning/lessons is also copied to the vault when it is made. Each copy stays for good.
+To rebuild documents: export the backup documents from the vault (ArtifactData query of collection archive where
+kind == backup into a folder), run `python3 -m engine.backup restore --from <folder> --out <dir> [--only learning]`
+(the newest copy of each document wins) and send its writes (a document that still exists needs its version).
 
 Two steps, a run apart, for everything that moves: a record is written whole and compressed into the vault
 (archive/<kind>-<date>-<NN>, format 2, parts under 150 KB, engine/archive.py); its own document is deleted on a
@@ -80,8 +90,26 @@ and the queue see every idea ever tested.
 Every daily review measures storage (learning/storage, one "Storage:" line in the journal) and warns weeks ahead:
 a document at 70% of its limit or due to reach it within 45 days, the database at 60% or due to fill within 120
 days, an export over 80 calls, growth faster than the capacity model assumes, dated work coming due within 180
-days, and the vault (housekeeping keeps its tally in the vault's meta/vault) nearing 45% of its size. A warning is
-a run problem.
+days (more vaults included), and the current vault (housekeeping keeps its tally in the vault's meta/vault)
+nearing 45% of its size. A warning is a run problem.
+
+## Standing orders from the owner (kept here so no session forgets them)
+
+- Win rate first, profit second. Research, design, build, test and calibrate A+ strategies every trading day, for
+  two targets: all-weather, and today's market condition; at least one own design a day; between two versions that
+  test alike, keep the one whose target is at least as far as its stop.
+- Never stop learning, and never lose what was learned: every lesson is kept forever (the registry, its lesson
+  documents, their vault copies, the weekly principles, the weekly backups), with no end date (Dec 1, 2026).
+- A failure is never left as it is: find the cause, fix it the same day with a test, record it (lesson, Journal,
+  this doc) and mark it fixed on its run's document as a list; never a "can't do" answer.
+- Every alert and position shows its size as a % of the portfolio. On crowded A+ days the best come first with an
+  execution order and the rest are optional; optional setups are not kept past a full day after their day.
+- Alerts carry every detail in the email itself; the desk never needs the owner's personal email account and never
+  sends from it.
+- Every exclusion has a re-check date. The news on every position is read on every check; a position never stays
+  unverified.
+- Never list every scheduled task, change a task's model, touch another project's tasks, or fire Scan now unless
+  the owner asks. The repository is public: no trades, alerts or personal details in it.
 
 ## Procedures from the Swing Desk chat
 
@@ -108,8 +136,8 @@ a run problem.
 - Dashboard: the Overview banner (problems, fixed notes), Scans -> Today's runs, the Strategy lab, the journal.
 - The Learning Journal doc (the last 10 days) and its yearly digest; this doc's recent changes and digest.
 - In the database (from the chat): learning/storage, journal/<date>, runs/*, archive/research_index-*,
-  archive/digest-*; in the vault: archive/<kind>-<date>-<NN> (scans, alerts, results, journal, research, doctext)
-  and meta/vault (its tally).
+  archive/digest-*; in each year's vault: archive/<kind>-<date>-<NN> (scans, alerts, results, journal, research,
+  doctext, backup), archive/lessons-<id> and meta/vault (window and tally).
 
 ## Open items, with dates
 

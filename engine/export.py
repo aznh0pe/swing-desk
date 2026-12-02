@@ -133,15 +133,18 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
         marker["windows"]["alerts"] = {"field": "created_at", "before": before}
     if spec.get("vault"):                        # Dec 1, 2026: archives are written into the vault; read back the newest
         from . import vault as VT
-        v = VT.current()
         since = _since(today, VT.RECENT_DAYS)
-        calls.append(f'ArtifactData action "get" on url {v["url"]}, collection "meta", doc_id "vault", out_dir "{out}/vault" '
-                     '(the VAULT, not the dashboard: its description; housekeeping archives nothing unless this was read)')
-        calls.append(f'ArtifactData action "query" on url {v["url"]}, collection "archive", '
-                     f'query {json.dumps({"where": [["written", ">=", since]], "limit": PAGE["archive"]}, separators=(", ", ": "))}, '
-                     f'out_dir "{out}/vault" (the VAULT, not the dashboard: the archive documents written there in the last '
-                     f'{VT.RECENT_DAYS} days, so housekeeping deletes only what it finds saved, {PAGING}; {HALVE}; '
-                     'if the vault has none yet, go on)')
+        for i, v in enumerate(VT.active(today)):    # the current vault, and last year's for the first days of a year
+            vdir = f"{out}/vault" if i == 0 else f"{out}/vault_{VT.VAULTS.index(v) + 1}"
+            what = "the VAULT" if i == 0 else f"last year's VAULT ({v['name']})"
+            if i == 0:
+                calls.append(f'ArtifactData action "get" on url {v["url"]}, collection "meta", doc_id "vault", out_dir "{vdir}" '
+                             f'({what}, not the dashboard: its description; housekeeping archives nothing unless this was read)')
+            calls.append(f'ArtifactData action "query" on url {v["url"]}, collection "archive", '
+                         f'query {json.dumps({"where": [["written", ">=", since]], "limit": PAGE["archive"]}, separators=(", ", ": "))}, '
+                         f'out_dir "{vdir}" ({what}, not the dashboard: the archive documents written there in the last '
+                         f'{VT.RECENT_DAYS} days, so housekeeping deletes only what it finds saved, {PAGING}; {HALVE}; '
+                         'if the vault has none yet, go on)')
     return calls, marker
 
 

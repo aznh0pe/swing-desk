@@ -125,10 +125,16 @@ def _load(state_dir) -> tuple[dict, dict]:
 
 
 def vault_saved(vault_dir) -> set:
-    """Keys of the entries found in the doctext documents read back from the vault."""
-    vd = pathlib.Path(vault_dir) if vault_dir else None
-    docs = AR.of_kind(vd, "doctext") if vd and vd.exists() else {}
-    return {r.get("id") for d, _ in docs.values() for r in AR.rows(d) if isinstance(r, dict)}
+    """Keys of the entries found in the doctext documents read back from the vault (<hk>/vault, and last year's
+    vault in <hk>/vault_<n> in early January)."""
+    if not vault_dir:
+        return set()
+    vd = pathlib.Path(vault_dir)
+    out = set()
+    for d in [vd] + sorted(vd.parent.glob(vd.name + "_*")):
+        if d.is_dir():
+            out |= {r.get("id") for doc, _ in AR.of_kind(d, "doctext").values() for r in AR.rows(doc) if isinstance(r, dict)}
+    return out
 
 
 def _ver(version, coll, did):
@@ -211,6 +217,12 @@ def update(state_dir, new: dict | None = None, today: dt.date | None = None, run
         if part:
             close(part)
             changed = True
+        if name == "ops":                        # a new runbook re-renders the doc even on a day with no new entry
+            from .runbook import RUNBOOK
+            rb = hashlib.sha1((runbook or RUNBOOK).encode()).hexdigest()[:12]
+            if not cur.get("new") and cur["doc"].get("runbook") != rb:   # never creates an unseeded doc
+                changed = True
+            cur["doc"] = dict(cur["doc"], runbook=rb)
         stored = AR.with_rows({**cur["doc"], "id": name, "updated_at": today.isoformat()}, entries)
         out["docs"][name] = (stored, cur["version"], changed, not cur.get("new"))
         body = "\n".join(e["text"].rstrip() + "\n" for e in shown)
@@ -256,7 +268,7 @@ def write_out(res: dict, out_dir, files_dir, render_all=False) -> list[str]:
 
     from . import vault as VT
     for a in res["archives"]:                    # whole entries leaving the docs: written once into the vault
-        put("archive", a, None, False, VT.current()["url"])
+        put("archive", a, None, False, VT.current(a.get("written"))["url"])
     for did, (d, v, ch, ex) in res["digests"].items():
         if ch:
             put("archive", d, v, ex)

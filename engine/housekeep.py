@@ -141,11 +141,22 @@ def vault_read(hk_dir) -> bool:
     return (pathlib.Path(hk_dir) / "vault" / "meta" / "vault.json").exists()
 
 
+def vault_dirs(hk_dir) -> list:
+    """The read-back folders: <hk>/vault (the current vault) and <hk>/vault_<n> (last year's, in early January)."""
+    base = pathlib.Path(hk_dir)
+    return [d for d in [base / "vault"] + sorted(base.glob("vault_*")) if d.is_dir()]
+
+
 def vault_saved(hk_dir, kind: str) -> tuple[set, set]:
-    """(row ids in the vault documents of this kind written in the last RECENT_DAYS, ids of those documents)."""
-    vd = pathlib.Path(hk_dir) / "vault"
-    docs = AR.of_kind(vd, kind) if vd.exists() else {}
-    return {r.get("id") for d, _ in docs.values() for r in AR.rows(d) if isinstance(r, dict)}, set(docs)
+    """(row ids in the vault documents of this kind written in the last RECENT_DAYS, in any vault read back; ids of
+    the current vault's documents of this kind, which new documents of the day are numbered after)."""
+    rows, taken = set(), set()
+    for i, vd in enumerate(vault_dirs(hk_dir)):
+        docs = AR.of_kind(vd, kind)
+        rows |= {r.get("id") for d, _ in docs.values() for r in AR.rows(d) if isinstance(r, dict)}
+        if vd.name == "vault":
+            taken |= set(docs)
+    return rows, taken
 
 
 def vault_batch(kind: str, rows_: list, now, taken: set) -> list:
@@ -388,6 +399,9 @@ def main(argv=None):
     if a.state:
         vd, dd, dv, dl, rp = archive_research(a.hk, a.state)
         vault_docs, dash_docs, arch_dels, reports["research"] = vault_docs + vd, dash_docs + dv, arch_dels + dl, rp
+    from . import backup as BK                   # Dec 1, 2026: the desk's memory and money, copied whole every week
+    bdocs, brep = BK.make(a.hk, a.state, cal.now_pt(), vault_saved(a.hk, "backup")[1])
+    vault_docs += bdocs
     for doc in vault_docs:                       # each archive document is its own chunk: one refused save never blocks another
         p = out / "vault" / "archive" / f"{doc['id']}.json"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -437,8 +451,12 @@ def main(argv=None):
              + (f", {r['waiting']} for the next runs" if r["waiting"] else "")
              for k, r in reports.items() if r["found"]]
     unread = [k for k, r in reports.items() if r.get("vault_unread") and r["waiting"]]
+    if a.state and not vault_read(a.hk):
+        unread.append("weekly backup")
     print(f"HOUSEKEEPING: runs older than {RUNS_KEEP_DAYS} days: {rep['runs_deleted']} of {rep['runs_found']} to delete"
           + "".join("; " + x for x in parts)
+          + (f"; weekly backup of the desk's memory and money: {brep['documents']} documents in {brep['parts']} vault "
+             f"document(s){' (with the research log, first week of the month)' if brep['monthly'] else ''}" if bdocs else "")
           + (f"; kept, no version in the export: {', '.join(kept[:10])}" if kept else "")
           + (f". Writes: {out / 'writes.json'}" if chunks else ". Nothing to delete or archive.")
           + (f" Vault: {vault} (chunks marked for it go there, not to the dashboard)." if vault_docs else ""))

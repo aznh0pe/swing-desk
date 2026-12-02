@@ -222,9 +222,22 @@ def main():
             if one["id"] == "lessons" and (doc.get("_head") or doc.get("_shards") or doc.get("updated_at")):
                 w["if_version"] = "VERSION_OF_learning/lessons"
             chunk.append(w)
-        (out / "writes.json").write_text(json.dumps([chunk], indent=1))
+        chunks = [chunk]
+        if archive:                              # Dec 1, 2026: and a copy in the vault, written once, kept for good
+            from . import archive as AR, vault as VT
+            now = cal.now_pt()
+            vdoc = AR.with_rows({"id": f"lessons-{archive['id']}", "kind": "lessons", "shard": archive["id"],
+                                 "written": now.date().isoformat(), "archived_at": archive.get("archived_at")},
+                                [dict(it, id=f"{archive['id']}#{i}") for i, it in enumerate(archive["items"])])
+            vp = out / "vault" / "archive" / f"{vdoc['id']}.json"
+            vp.parent.mkdir(parents=True, exist_ok=True)
+            vp.write_text(json.dumps(vdoc, default=str))
+            chunks.append([{"op": "set", "collection": "archive", "doc_id": vdoc["id"], "file_path": str(vp.resolve()),
+                            "url": VT.current(now.date())["url"]}])
+        (out / "writes.json").write_text(json.dumps(chunks, indent=1))
         if archive:
-            res["archived"] = f"{len(archive['items'])} older lessons moved to {SHARD_COLLECTION}/{archive['id']}"
+            res["archived"] = (f"{len(archive['items'])} older lessons moved to {SHARD_COLLECTION}/{archive['id']}, "
+                               "with a copy in the vault")
     else:
         res["note"] = "not added: empty, too short, or the same as a lesson already on file"
     print(json.dumps(res, indent=1))

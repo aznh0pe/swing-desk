@@ -59,7 +59,7 @@ RULES = {
     "config": "settings, one document",
     "trades": "kept whole; yearly roll-up to the vault due by ROLLUP_BY",
     "ledger": "kept whole; yearly roll-up to the vault due by ROLLUP_BY",
-    "meta": "vault description, one document",
+    "meta": "vault description and tally, one document in each vault",
 }
 ROLLUP_BY = "2028-06-30"                   # trades and ledger: about 1,400 documents a year; the dashboard reads them whole
 TIERING_BY = "2031-06-30"                  # research index rows and lesson shards older than 5 / 3 years go to the vault
@@ -73,8 +73,10 @@ START = "2026-11-05"
 SHARE = {"db_bytes": 0.5, "db_docs": 0.5, "knowledge": 0.5, "doc_bytes": 0.7, "export_calls": 0.9}
 
 
-COMPRESS_BY = {"scans": 5.0, "alerts": 4.0, "journal": 4.0, "research": 3.0, "doctext": 3.0}   # assumed; measured on the
-# first vault documents (raw_bytes against stored size) and re-checked by the daily outlook
+COMPRESS_BY = {"scans": 5.0, "alerts": 4.0, "journal": 4.0, "research": 3.0, "doctext": 3.0, "backup": 4.0}
+# assumed; the vault's own tally (meta/vault, kept by housekeeping) measures what is really stored
+BACKUP_WEEKLY = 500_000                    # raw bytes a week: learning documents, settings, parameters, recent trades
+BACKUP_MONTHLY_RESEARCH = 1_300_000        # raw bytes a month on top: the research ideas still in the log and the index
 
 
 def _frozen() -> dict:
@@ -138,6 +140,12 @@ def project(years: float, rates: dict | None = None, freeze: dict | None = None)
     digests = 2 * math.ceil(years)
     add("digests", digests, digests * DIGEST_BYTES)
     vault("doctext", (JOURNAL_TEXT_PER_DAY + OPS_TEXT_PER_DAY) * tdays)
+    # weekly backups (engine/backup.py), and every trade and ledger entry once a month
+    yrs = tdays / TD
+    per_year = sum(r[k][0] * TD * r[k][1] for k in ("trades", "ledger"))       # raw bytes of money records a year
+    fz = min(freeze.get("trades", yrs), yrs)
+    money_months = 12 * per_year * (fz * fz / 2 + (yrs - fz) * fz)               # every record, copied each month
+    vault("backup", BACKUP_WEEKLY * 52 * yrs + BACKUP_MONTHLY_RESEARCH * 12 * yrs + money_months)
     out["db_docs"] = sum(out["docs"].values())
     out["db_bytes"] = sum(out["bytes"].values())
     pg = EX.PAGE
@@ -161,12 +169,19 @@ def project(years: float, rates: dict | None = None, freeze: dict | None = None)
 
 
 def years_per_vault(rates=None) -> float:
-    """Years one vault takes to reach VAULT_SHARE of its size (bytes or documents)."""
+    """Years one vault would take to reach VAULT_SHARE of its size at the model's rates in the busiest year of the
+    next 20 (each vault holds one calendar year, engine/vault.py)."""
     from . import vault as VT
-    p = project(1, rates)
-    by_bytes = LIMITS["db_bytes"] * VT.VAULT_SHARE / max(p["vault_bytes"], 1)
-    by_docs = LIMITS["db_docs"] * VT.VAULT_SHARE / max(p["vault_docs"], 1)
-    return min(by_bytes, by_docs)
+    years = [vault_year(y, rates) for y in range(1, 21)]
+    worst = {"bytes": max(v["bytes"] for v in years), "docs": max(v["docs"] for v in years)}
+    return min(LIMITS["db_bytes"] * VT.VAULT_SHARE / max(worst["bytes"], 1),
+               LIMITS["db_docs"] * VT.VAULT_SHARE / max(worst["docs"], 1))
+
+
+def vault_year(year: int, rates=None) -> dict:
+    """What the vault receives in one year of the desk's life: {"bytes", "docs"}."""
+    a, b = project(year, rates, _frozen()), project(year - 1, rates, _frozen()) if year > 1 else None
+    return {"bytes": a["vault_bytes"] - (b["vault_bytes"] if b else 0), "docs": a["vault_docs"] - (b["vault_docs"] if b else 0)}
 
 
 def shares(p: dict) -> dict:
@@ -194,7 +209,10 @@ def first_year_over(share: float | None = None, years: int = 40, rates=None, wit
 def dated_due(today) -> list:
     """The dated work that is not built and due within DATED_LEAD_DAYS (or overdue): [(what, due date)]."""
     import datetime as _dt
+    from . import vault as VT
     out = []
+    if VT.days_left(today) <= VT.VAULT_LEAD_DAYS:
+        out.append(("more vault artifacts (the last one made holds " + VT.VAULTS[-1]["until"][:4] + ")", VT.VAULTS[-1]["until"]))
     for what, due, built in (("the yearly roll-up of trades and the ledger into the vault", ROLLUP_BY, ROLLUP_BUILT),
                              ("moving research index rows older than 5 years and lesson documents older than 3 to the vault",
                               TIERING_BY, TIERING_BUILT)):
@@ -224,15 +242,15 @@ def outlook_line(age_days: float, db_docs: int, db_bytes: int, today=None) -> tu
     for what, due in dated_due(today):
         warn.append(f"Storage: {what} is due by {due} (engine/capacity.py). Tell Claude in the Swing Desk chat so it is "
                     "built before then.")
-    v = VT.current()
-    age_v = (today - _dt.date.fromisoformat(v["started"])).days / CAL
-    left = years_per_vault() - age_v
-    if left * CAL <= VT.VAULT_LEAD_DAYS:
-        warn.append(f"Storage: {v['name']} reaches {VT.VAULT_SHARE:.0%} of its size in about {max(left * CAL, 0):.0f} days "
-                    "by the capacity model. Tell Claude in the Swing Desk chat so the next vault is started.")
+    v = VT.current(today)
+    share = 1 / max(years_per_vault(), 1e-9) * VT.VAULT_SHARE
+    if share > VT.VAULT_SHARE:
+        warn.append(f"Storage: a year of history would fill {share:.0%} of a vault by the capacity model (more than "
+                    f"{VT.VAULT_SHARE:.0%}). Tell Claude in the Swing Desk chat so the vaults are split by half-year.")
     txt = "; ".join(f"{k} in year {y}" for k, y in sorted(yrs.items(), key=lambda kv: kv[1])) or "nothing near a limit within 20 years"
-    return (f"20-year outlook: {txt}; a vault lasts about {years_per_vault():.1f} years "
-            f"({v['name']} about {max(left, 0):.1f} more)."), warn
+    return (f"20-year outlook: {txt}; a year of history fills about {share:.0%} of a vault ({v['name']} holds "
+            f"{v['started'][:4] if v['started'][:4] == v['until'][:4] else v['started'][:7] + ' to ' + v['until'][:4]}; "
+            f"vaults are ready through {VT.VAULTS[-1]['until'][:4]})."), warn
 
 
 def main(argv=None):

@@ -34,10 +34,22 @@ def test_everything_including_the_dated_work_fits_until_that_work_is_due():
     assert b < 0.6 * CP.LIMITS["db_bytes"] and d < 0.6 * CP.LIMITS["db_docs"]
 
 
-def test_a_vault_lasts_long_enough_and_its_successor_is_called_for_months_ahead():
-    assert CP.years_per_vault() >= 1.25
+def test_each_year_of_history_fits_in_its_own_vault_and_the_next_takes_over_by_itself():
+    assert CP.years_per_vault() >= 1.0                         # the busiest year stays under VAULT_SHARE of one vault
     assert VT.VAULT_LEAD_DAYS >= 90 and VT.VAULT_SHARE <= 0.6
-    assert VT.current()["url"].startswith("https://claude.ai/artifact/") and VT.current()["started"] <= dt.date.today().isoformat()
+    for a, b in zip(VT.VAULTS, VT.VAULTS[1:]):                 # contiguous yearly windows, no gap, no overlap
+        assert (dt.date.fromisoformat(b["started"]) - dt.date.fromisoformat(a["until"])).days == 1, (a["name"], b["name"])
+    assert len({v["url"] for v in VT.VAULTS}) == len(VT.VAULTS) and all(v["url"].startswith("https://claude.ai/artifact/") for v in VT.VAULTS)
+    assert VT.current(dt.date(2026, 12, 2))["name"] == "Swing Desk Vault 1" and VT.current(dt.date(2027, 12, 31))["name"] == "Swing Desk Vault 1"
+    assert VT.current(dt.date(2028, 1, 1))["name"] == "Swing Desk Vault 2" and VT.current(dt.date(2036, 6, 1))["name"] == "Swing Desk Vault 10"
+    assert [v["name"] for v in VT.active(dt.date(2028, 1, 5))] == ["Swing Desk Vault 2", "Swing Desk Vault 1"]   # read both
+    assert [v["name"] for v in VT.active(dt.date(2028, 1, 9))] == ["Swing Desk Vault 2"]
+    assert VT.days_left(dt.date.today()) > VT.VAULT_LEAD_DAYS, "make more vaults (engine/vault.py)"
+
+
+def test_running_out_of_vaults_is_asked_for_months_ahead():
+    assert any("more vault artifacts" in w for w, _ in CP.dated_due(dt.date(2036, 8, 1)))
+    assert not any("more vault artifacts" in w for w, _ in CP.dated_due(dt.date(2027, 1, 1)))
 
 
 def test_trades_and_ledger_roll_up_is_built_before_it_is_due():

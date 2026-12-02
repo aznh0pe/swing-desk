@@ -33,11 +33,12 @@ def _calls(task):
     for c in calls:
         if 'action "get"' in c:            # Dec 1, 2026: named documents (the digests, the vault's description), no paging
             assert re.match(r'ArtifactData action "get" on url \S+, collection "archive", doc_id "digest-(journal|ops)-\d{4}", out_dir "/tmp/x"', c) \
-                or re.match(rf'ArtifactData action "get" on url {VT.current()["url"]}, collection "meta", doc_id "vault", out_dir "/tmp/x/vault"', c), c
+                or re.match(rf'ArtifactData action "get" on url {VT.current(TODAY)["url"]}, collection "meta", doc_id "vault", out_dir "/tmp/x/vault"', c), c
             continue
-        m = re.match(r'ArtifactData action "(\w+)" on url (\S+), collection "(\w+)", query (\{.*\}), out_dir "(/tmp/x|/tmp/x/vault)" \((.*)\)$', c)
+        m = re.match(r'ArtifactData action "(\w+)" on url (\S+), collection "(\w+)", query (\{.*\}), out_dir "(/tmp/x|/tmp/x/vault(?:_\d+)?)" \((.*)\)$', c)
         assert m, c
-        assert (m.group(2) == VT.current()["url"]) == (m.group(5) == "/tmp/x/vault"), c   # the vault's documents go apart
+        assert (m.group(2) in {v["url"] for v in VT.VAULTS}) == m.group(5).startswith("/tmp/x/vault"), c   # the vault's documents go apart
+        assert (m.group(2) == VT.current(TODAY)["url"]) == (m.group(5) == "/tmp/x/vault"), c
         out.append((m.group(1), m.group(3), json.loads(m.group(4)), m.group(6)))
     return out, marker
 
