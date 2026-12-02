@@ -23,6 +23,8 @@ def load(path) -> list:
 def problems(chunks: list) -> list:
     out = []
     for i, ch in enumerate(chunks, 1):
+        if len({w.get("url") for w in ch}) > 1:
+            out.append(f"chunk {i}: its writes go to different artifacts")
         for w in ch:
             fp = w.get("file_path")
             if fp is None:
@@ -68,8 +70,10 @@ def main(argv=None):
             hint = (' after the one edit allowed: where an if_version reads "VERSION_OF_<collection>/<doc>", put in that '
                     "document's version (exported files carry none: take it from the export call's result or a \"get\")"
                     if any(isinstance(w.get("if_version"), str) for w in c) else "")
-            print(f"CHUNK {i}/{len(ch)} of {f} ({len(c)} writes), pass to ArtifactData batch exactly as printed{hint}:")
-            print(json.dumps(c, separators=(",", ":")))
+            url = c[0].get("url")                # Dec 1, 2026: archives go to the vault artifact, not the dashboard
+            where = f" ON URL {url} (the vault, NOT the dashboard)" if url else ""
+            print(f"CHUNK {i}/{len(ch)} of {f} ({len(c)} writes), pass to ArtifactData batch{where} exactly as printed{hint}:")
+            print(json.dumps([{k: v for k, v in w.items() if k != "url"} for w in c], separators=(",", ":")))
     return 0
 
 

@@ -10,12 +10,16 @@ document 256 KB; the database 100 MB and 25,000 documents. This file covers the 
 import datetime as dt
 import json
 import pathlib
+import re
 
 from engine import calendar as cal
 from engine import export as EX
+from engine import archive as AR
 from engine import housekeep as HK
 from engine import lessons as LS
+from engine import portfolio as PF
 from engine import storage as ST
+from engine import vault as VT
 from engine import writes as W
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -139,17 +143,19 @@ def test_the_registry_rolls_older_lessons_into_an_archive_document_and_loses_not
     rolled = [w for w in [json.loads((tmp_path / f"o{k + 2}" / "writes.json").read_text()) for k in range(12)] if len(w[0]) == 2]
     assert len(rolled) == 1
     arch, head = rolled[0][0]
-    assert arch["doc_id"] == "lessons_001" and "if_version" not in arch and head["if_version"] == "VERSION_OF_learning/lessons"
+    aid = arch["doc_id"]                       # Dec 1, 2026: its own collection, named by the minute it was made
+    assert re.fullmatch(r"lessons_\d{8}-\d{4}", aid) and arch["collection"] == "lessons" and "if_version" not in arch
+    assert head["collection"] == "learning" and head["if_version"] == "VERSION_OF_learning/lessons"
     assert W.problems(rolled[0]) == []
     all_now = LS.load(st)
-    assert len(all_now["items"]) == 145 + 13 and all_now["_shards"] == ["lessons_001"]
+    assert len(all_now["items"]) == 145 + 13 and all_now["_shards"] == [aid]
     assert [it["lesson"] for it in all_now["items"][:145]] == [it["lesson"] for it in items]      # order kept, nothing lost
     head_doc = json.loads((st / "learning" / "lessons.json").read_text())
-    arch_doc = json.loads((st / "learning" / "lessons_001.json").read_text())
-    assert head_doc["archives"] == ["lessons_001"] and head_doc["count"] == 158
+    arch_doc = json.loads((st / "lessons" / f"{aid}.json").read_text())
+    assert head_doc["archives"] == [aid] and head_doc["count"] == 158
     assert ST.doc_bytes(head_doc) < 80_000 and ST.doc_bytes(arch_doc) < ST.DOC_SAFE
     assert len(arch_doc["items"]) + len(head_doc["items"]) == 158
-    assert "older lessons moved to learning/lessons_001" in capsys.readouterr().out
+    assert f"older lessons moved to lessons/{aid}" in capsys.readouterr().out
 
 
 def test_a_lesson_already_in_an_archive_document_is_not_added_twice(tmp_path, monkeypatch, capsys):
@@ -165,7 +171,8 @@ def test_a_lesson_already_in_an_archive_document_is_not_added_twice(tmp_path, mo
 
 def test_the_dashboard_shows_lessons_from_every_lessons_document():
     html = (ROOT / "dashboard" / "index.html").read_text()
-    assert "Object.keys(S.learning || {}).filter((k) => /^lessons(_\\d{3})?$/.test(k)).flatMap((k) => S.learning[k].items || [])" in html
+    assert "Object.keys(S.learning || {}).filter((k) => /^lessons(_\\d{3})?$/.test(k)).map((k) => S.learning[k]), ...(S.lessonShards || [])" in html
+    assert 'db.collection("lessons").orderBy("archived_at", "desc").limit(20).onSnapshot' in html   # Dec 1, 2026: their own collection
     assert 'db.collection("learning").limit(60)' in html
 
 
@@ -177,23 +184,29 @@ def _alert(d, i, day, version=3, **extra):
          valid_for=day, features={"rsi2": 42.3, "vix": 24.1}, order="Buy LIMIT $27.91, day order ... " * 6, why=["a long reason"] * 6, **extra)
 
 
-def _hk(tmp, now):
-    (tmp / EX.MARKER).parent.mkdir(parents=True, exist_ok=True)
-    (tmp / EX.MARKER).write_text(json.dumps({"archive_months": EX.archive_months(now.date())}))
+def _hk(tmp, now=None, read=True):
+    """The housekeeping export folder; with read, the vault's description too (the vault was read back)."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    if read:
+        _doc(tmp / "vault", "meta", "vault", version=2, name="Swing Desk Vault 1")
     return tmp
+
+
+def _saved(hk, docs):
+    """The vault documents as the next run's read-back writes them into <hk>/vault/archive."""
+    for d in docs:
+        _doc(hk / "vault", "archive", d["id"], version=1, **{k: v for k, v in d.items() if k != "id"})
 
 
 def test_the_plan_asks_for_old_alerts_only_once_any_exist():
     early = [c for c in EX.plan("housekeeping", URL, "/tmp/x", dt.date(2026, 12, 15))[0]]
-    assert not any('"alerts"' in c or '"archive"' in c for c in early)
+    assert not any('"alerts"' in c for c in early)
     late, marker = EX.plan("housekeeping", URL, "/tmp/x", dt.date(2027, 4, 10))
     old = [c for c in late if 'collection "alerts"' in c]
-    assert len(old) == 1 and '[["created_at", "<", "2026-12-11"]]' in old[0] and '"limit": 100' in old[0]
-    months = ["2027-01", "2026-12", "2026-11", "2026-10"]             # nearer cut-off (90 days) and the three before
-    assert [m for m in months if any(f'["month", "==", "{m}"]' in c and 'collection "archive"' in c for c in late)] == months \
-        == marker["archive_months"]
-    between, mk = EX.plan("housekeeping", URL, "/tmp/x", dt.date(2027, 2, 10))     # day 97: results can be old, alerts not yet
-    assert not any('collection "alerts"' in c for c in between) and sum('collection "archive"' in c for c in between) == 4
+    assert len(old) == 1 and '[["created_at", "<", "2026-12-11"]]' in old[0] and f'"limit": {EX.PAGE["alerts"]}' in old[0]
+    vault = [c for c in late if VT.current()["url"] in c]                 # Dec 1, 2026: the vault is read back every day
+    assert len(vault) == 2 and 'collection "meta", doc_id "vault"' in vault[0] and '[["written", ">=", "2027-04-03"]]' in vault[1]
+    assert all('out_dir "/tmp/x/vault"' in c for c in vault) and not any('["month", "=="' in c for c in late)
     learn = EX.plan("learning", URL, "/tmp/x", dt.date(2026, 12, 15))[0]
     assert any('collection "journal"' in c and '["date", ">=", "2026-12-01"]' in c for c in learn)
 
@@ -206,50 +219,62 @@ def test_an_old_alert_is_archived_first_and_deleted_only_once_its_row_is_read_ba
     _alert(hk, 9, "2026-12-20")                                          # younger than the cut-off: untouched
     docs, dels, rep = HK.archive_alerts(hk, None, now)
     assert dels == [] and rep["archived"] == 3 and len(docs) == 1        # run 1: archive only
-    part, ver = docs[0]
-    assert part["id"] == "alerts-2026-12-01" and ver is None and part["month"] == "2026-12" and part["count"] == 3
-    row = part["rows"][0]
+    part = docs[0]
+    assert part["id"] == "alerts-2027-04-10-01" and part["written"] == "2027-04-10" and part["count"] == 3
+    assert part["first"] == part["last"] == "2026-12-01"
+    row = AR.rows(part)[0]                                              # Dec 1, 2026: whole documents, compressed
     assert row["id"].startswith("e_2026-12-01_T000_R_A_VERY_LONG") and row["entry"] == 27.91 and row["features"] == {"rsi2": 42.3, "vix": 24.1}
-    assert "order" not in row and "why" not in row and ST.doc_bytes(row) < 0.45 * 2000
-    _doc(hk, "archive", part["id"], version=1, **{k: v for k, v in part.items() if k != "id"})   # it is now in the database
+    assert row["order"].startswith("Buy LIMIT") and row["why"] == ["a long reason"] * 6          # nothing dropped
+    assert "_date" not in row and "rows" not in part
+    assert ST.doc_bytes(part) < 0.6 * sum(ST.doc_bytes(r) for r in AR.rows(part))
+    docs_again, _, _ = HK.archive_alerts(hk, None, now)                  # not read back yet: written again, same id
+    assert [d["id"] for d in docs_again] == ["alerts-2027-04-10-01"]     # (a write without a version never overwrites)
+    _saved(hk, docs)                                                     # run 2: the vault read back holds it
     _alert(hk, 5, "2026-12-02")                                          # a newly old alert on run 2
-    docs2, dels2, rep2 = HK.archive_alerts(hk, None, now)
+    later = now + dt.timedelta(days=1)
+    docs2, dels2, rep2 = HK.archive_alerts(hk, None, later)
     assert sorted(d["doc_id"][13:17] for d in dels2) == ["T000", "T001", "T002"] and all(d["if_version"] == 3 for d in dels2)
-    assert rep2["archived"] == 1 and docs2[0][1] == 1 and docs2[0][0]["count"] == 4             # same part, pinned to its version
+    assert rep2["archived"] == 1 and [d["id"] for d in docs2] == ["alerts-2027-04-11-01"] and docs2[0]["count"] == 1
+    _saved(hk, docs2)
+    docs3, dels3, rep3 = HK.archive_alerts(hk, None, later)              # a second run the same day: the next number
+    assert docs3 == [] and [d["doc_id"][13:17] for d in dels3] == ["T000", "T001", "T002", "T005"]
 
 
-def test_an_alert_an_open_trade_points_to_and_one_without_its_archive_stay_whole(tmp_path):
+def test_an_alert_an_open_trade_points_to_stays_whole(tmp_path):
     now = dt.datetime(2027, 4, 10, 15, 30, tzinfo=cal.PT)
     hk, st = _hk(tmp_path / "hk", now), tmp_path / "st"
     _alert(hk, 1, "2026-12-01")
-    _alert(hk, 2, "2026-09-01")                                          # its month's archive was not exported today
+    _alert(hk, 2, "2026-07-01")
     _doc(st, "trades", "t1", status="open", alert_id="e_2026-12-01_T001_R_A_VERY_LONG_STRATEGY_NAME_THAT_GOES_ON_AND_ON_FOR_EVER")
     docs, dels, rep = HK.archive_alerts(hk, st, now)
-    assert docs == [] and dels == [] and rep["waiting"] == 1 and rep["archived"] == 0
+    assert [r["ticker"] for d in docs for r in AR.rows(d)] == ["T002"] and dels == [] and rep["archived"] == 1
 
 
-def test_a_month_continues_in_a_new_part_and_the_writes_pass_the_check(tmp_path, capsys, monkeypatch):
+def test_a_large_day_continues_in_a_new_part_and_the_writes_pass_the_check(tmp_path, capsys, monkeypatch):
     now = dt.datetime(2027, 4, 10, 15, 30, tzinfo=cal.PT)
     monkeypatch.setattr(cal, "now_pt", lambda: now)
     hk = _hk(tmp_path / "hk", now)
-    rows = [{"id": f"old{i}", "pad": "x" * 1000} for i in range(140)]
-    base = {"id": "alerts-2026-12-01", "kind": "alerts", "month": "2026-12", "part": 1}
-    rows.append({"id": "fill", "pad": "x" * (HK.ARCHIVE_PART - 500 - ST.doc_bytes({**base, "rows": rows}))})   # room for one more row
-    _doc(hk, "archive", "alerts-2026-12-01", version=7, kind="alerts", month="2026-12", part=1, rows=rows)
+    _saved(hk, [{"id": "alerts-2027-04-10-01", "kind": "alerts", "written": "2027-04-10", "rows": [{"id": "old0"}]}])   # format 1 read
     _doc(hk, "alerts", "old0", version=2, created_at="2026-12-01T10:00:00-08:00")              # archived earlier: delete
     for i in range(4):
         _alert(hk, i, "2026-12-03")
+    new = [dict(HK._whole(v["doc"], k), _date="2026-12-03") for k, v in sorted(PF.load_collection(hk, "alerts").items()) if k != "old0"]
+    a, b = AR.packed_bytes(new[:2]), AR.packed_bytes(new[:3])
+    monkeypatch.setattr(HK, "ARCHIVE_PART", (a + b) // 2)                # two alerts a part
     HK.main(["--hk", str(hk), "--out", str(tmp_path / "o")])
     out = capsys.readouterr().out
-    assert "alerts older than 120 days: 5 found, 4 to archive, 1 already archived to delete" in out
+    assert "alerts older than 120 days: 5 found, 4 to archive in the vault, 1 already in the vault to delete" in out
     chunks = json.loads((tmp_path / "o" / "writes.json").read_text())
-    sets = [c[0] for c in chunks if c[0]["op"] == "set"]
-    assert [(s["doc_id"], s.get("if_version")) for s in sets] == [("alerts-2026-12-01", 7), ("alerts-2026-12-02", None)]
-    assert all(len(c) == 1 for c in chunks if c[0]["op"] == "set")                             # one archive document a chunk
+    sets = [c[0] for c in chunks if c[0]["op"] == "set" and c[0]["collection"] == "archive"]
+    assert [(s["doc_id"], s.get("if_version"), s["url"]) for s in sets] == [
+        ("alerts-2027-04-10-02", None, VT.current()["url"]), ("alerts-2027-04-10-03", None, VT.current()["url"])]
+    stored = [json.loads(pathlib.Path(s["file_path"]).read_text()) for s in sets]
+    assert sum(len(AR.rows(d)) for d in stored) == 4
+    assert all(len(c) == 1 for c in chunks if c[0]["op"] == "set")                             # one document a chunk
     assert [c for c in chunks if c[0]["op"] == "delete"] == [[{"op": "delete", "collection": "alerts", "doc_id": "old0", "if_version": 2}]]
     assert W.main(["check", str(tmp_path / "o" / "writes.json")]) == 0
-    for s in sets:
-        assert ST.doc_bytes(json.loads(pathlib.Path(s["file_path"]).read_text())) < ST.DOC_SAFE
+    for d in stored:
+        assert ST.doc_bytes(d) < ST.DOC_SAFE
 
 
 # ----------------------------------------------------------------------------- a report larger than one document
@@ -365,7 +390,7 @@ def test_housekeeping_pins_deletes_even_though_exported_files_carry_no_version(t
     hk = _hk(tmp_path / "hk", now)
     _raw(hk, "scans", "20270101-1405-postclose", started_at="2027-01-01T14:05:00-08:00")
     _raw(hk, "runs", "rt_old", at="2027-04-01T10:00:00-08:00")
-    _raw(hk, "archive", "alerts-2026-12-01", kind="alerts", month="2026-12", part=1, rows=[{"id": "olda"}])
+    _raw(hk / "vault", "archive", "alerts-2027-04-09-01", kind="alerts", written="2027-04-09", rows=[{"id": "olda"}])
     _raw(hk, "alerts", "olda", created_at="2026-12-01T10:00:00-08:00")                 # archived earlier: delete
     _raw(hk, "alerts", "newb", created_at="2026-12-02T10:00:00-08:00", entry=10.5)     # to archive now
     HK.main(["--hk", str(hk), "--out", str(tmp_path / "o")])
@@ -374,7 +399,8 @@ def test_housekeeping_pins_deletes_even_though_exported_files_carry_no_version(t
     ops = [w for c in json.loads((tmp_path / "o" / "writes.json").read_text()) for w in c]
     got = {(w["op"], w["collection"], w["doc_id"]): w.get("if_version") for w in ops}
     assert got == {("delete", "runs", "rt_old"): "VERSION_OF_runs/rt_old",        # the lone scan is among the newest 60: kept
-                   ("set", "archive", "alerts-2026-12-01"): "VERSION_OF_archive/alerts-2026-12-01",
+                   ("set", "archive", "alerts-2027-04-10-01"): None,              # a new vault document: no version
+                   ("set", "meta", "vault"): 2,                                   # the vault's tally
                    ("delete", "alerts", "olda"): "VERSION_OF_alerts/olda"}
     assert W.main(["show", str(tmp_path / "o" / "writes.json")]) == 0
     assert 'where an if_version reads "VERSION_OF_<collection>/<doc>", put in that document\'s version' in capsys.readouterr().out
@@ -399,27 +425,29 @@ def test_only_results_replaced_by_a_newer_one_and_older_than_90_days_are_archive
     _result(st, "R_C", "20270201-1016"); _result(st, "R_C", "20270320-1016")      # replaced but younger than 90 days: stays
     assert sorted(HK.superseded_results(st, now)) == ["R_A-20261201-1530", "R_A-20261220-1016"]
     docs, dels, rep = HK.archive_results(hk, st, now)
-    assert dels == [] and rep["archived"] == 2 and [d["id"] for d, v in docs] == ["results-2026-12-01"] and docs[0][1] is None
-    row = docs[0][0]["rows"][0]
+    assert dels == [] and rep["archived"] == 2 and [d["id"] for d in docs] == ["results-2027-04-10-01"]
+    row = AR.rows(docs[0])[0]
     assert row["id"] == "R_A-20261201-1530" and row["idea_id"] == "R_A" and row["verdict"] == "candidate"
-    assert row["train"] == {"win_rate": 0.71, "trades": 400} and "by_condition" not in row and "yearly" not in row
-    _raw(hk, "archive", "results-2026-12-01", **{k: v for k, v in docs[0][0].items() if k != "id"})   # now in the database
+    assert row["train"] == {"win_rate": 0.71, "trades": 400} and row["by_condition"] == {"x": "y" * 1500}   # whole
+    _saved(hk, docs)
     docs2, dels2, rep2 = HK.archive_results(hk, st, now)
     assert docs2 == [] and [(d["doc_id"], d["if_version"]) for d in dels2] == [
         ("R_A-20261201-1530", "VERSION_OF_research_results/R_A-20261201-1530"),
         ("R_A-20261220-1016", "VERSION_OF_research_results/R_A-20261220-1016")]
-    alerts_docs, alerts_dels, _ = HK.archive_alerts(hk, st, now)         # the two kinds share months, never documents
+    alerts_docs, alerts_dels, _ = HK.archive_alerts(hk, st, now)         # the two kinds never share documents
     assert alerts_docs == [] and alerts_dels == []
 
 
-def test_results_are_untouched_until_the_plan_exports_the_archive(tmp_path, capsys, monkeypatch):
-    now = dt.datetime(2026, 12, 15, 15, 30, tzinfo=cal.PT)               # before day 90: the plan has no archive calls
+def test_nothing_is_archived_until_the_vault_is_read_back(tmp_path, capsys, monkeypatch):
+    now = dt.datetime(2027, 4, 10, 15, 30, tzinfo=cal.PT)
     monkeypatch.setattr(cal, "now_pt", lambda: now)
     st = tmp_path / "st"
     _result(st, "R_A", "20260101-1530"); _result(st, "R_A", "20261201-1530")
-    (tmp_path / "hk").mkdir()
-    HK.main(["--hk", str(tmp_path / "hk"), "--state", str(st), "--out", str(tmp_path / "o")])
-    assert "replaced research results" not in capsys.readouterr().out
+    hk = _hk(tmp_path / "hk", now, read=False)
+    HK.main(["--hk", str(hk), "--state", str(st), "--out", str(tmp_path / "o")])
+    out = capsys.readouterr().out
+    assert "replaced research results older than 90 days: 1 found, 0 to archive in the vault, 0 already in the vault " \
+           "to delete, 1 for the next runs" in out and "VAULT NOT READ" in out
     assert json.loads((tmp_path / "o" / "writes.json").read_text()) == []
 
 
@@ -427,3 +455,42 @@ def test_the_dashboard_reads_the_newest_research_first():
     html = (ROOT / "dashboard" / "index.html").read_text()
     assert 'db.collection("research").orderBy("created_at", "desc").limit(400)' in html
     assert 'db.collection("research_results").orderBy("tested_at", "desc").limit(600)' in html
+
+
+# ----------------------------------------------------------------------------- the principles: every lesson, distilled
+
+def test_the_weekly_run_distils_lessons_into_principles_that_every_run_reads(tmp_path, capsys, monkeypatch):
+    import sys
+    st = tmp_path / "st"
+    _doc(st, "learning", "lessons", version=3, items=[_lesson(i) for i in range(5)], updated_at="x")
+    monkeypatch.setattr(sys, "argv", ["lessons", "principles", "--state", str(st)])
+    LS.main()
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["principles"] == [] and len(shown["new_lessons"]) == 5 and shown["complete"]
+    items = [{"topic": "operations", "principle": "Every archive is written to the vault before its record is deleted.",
+              "evidence": "Dec 1, 2026 build"}]
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(items))
+    monkeypatch.setattr(sys, "argv", ["lessons", "save-principles", "--state", str(st), "--file", str(f), "--out", str(tmp_path / "o")])
+    LS.main()
+    w = json.loads((tmp_path / "o" / "writes.json").read_text())
+    assert [(x["collection"], x["doc_id"], x.get("if_version")) for x in w[0]] == [("learning", "principles", None)]
+    assert W.problems(w) == []
+    saved = LS.load_principles(st)
+    assert saved["through"] == max(it["date"] for it in LS.load(st)["items"]) and len(saved["items"]) == 1
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["lessons", "principles", "--state", str(st)])
+    LS.main()
+    again = json.loads(capsys.readouterr().out)
+    assert again["count"] == 1 and all(it["date"] >= saved["through"] for it in again["new_lessons"])   # only what is new
+    src = (ROOT / "engine" / "research.py").read_text()
+    assert 'res["principles"] = LS.principle_lines(LS.load_principles(state_dir))' in src
+
+
+def test_principles_stay_bounded(tmp_path):
+    ok = [{"topic": "grading", "principle": "x" * 500, "evidence": "e"}] * LS.PRINCIPLES_MAX
+    assert LS.check_principles(ok) == [] and ST.doc_bytes({"items": ok}) <= LS.PRINCIPLES_MAX_BYTES
+    assert any("at most 80" in b for b in LS.check_principles(ok + ok[:1]))
+    assert any("20-600" in b for b in LS.check_principles([{"topic": "grading", "principle": "short"}]))
+    assert any("topic must be" in b for b in LS.check_principles([{"topic": "misc", "principle": "a long enough principle here"}]))
+    assert LS.check_principles([]) != []

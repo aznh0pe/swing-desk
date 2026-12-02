@@ -136,8 +136,14 @@ def report(state_dir, prev: dict | None, now=None) -> tuple[dict, str, list]:
     top = ", ".join(f"{p} {b / 1000:.0f} KB ({100 * b / DOC_LIMIT:.0f}% of a document's limit)" for p, b in list(big.items())[:3])
     grow = (f", growing about {per_day * 30 / 1e6:.1f} MB a month" + (f" (full in about {full_days / 30:.0f} months at that rate)"
             if full_days is not None else "")) if per_day is not None and per_day > 0 else ""
+    try:                                         # Dec 1, 2026: the 20-year outlook and the vault (engine/capacity.py)
+        from . import capacity as CP
+        outlook, more = CP.outlook_line((today - EX.DESK_START).days, est["docs"], est["bytes"], today)
+        warnings += more
+    except Exception as e:                       # a failed outlook is said, never a lost review
+        outlook = f"20-year outlook not computed ({type(e).__name__})."
     line = (f"Storage: about {est['bytes'] / 1e6:.1f} MB of 100 MB and {est['docs']:,} of 25,000 documents{grow}. "
-            f"Largest documents: {top or 'none'}. " + ("Nothing near a limit." if not warnings else f"{len(warnings)} to act on."))
+            f"Largest documents: {top or 'none'}. {outlook} " + ("Nothing near a limit." if not warnings else f"{len(warnings)} to act on."))
     history.append({"d": today.isoformat(), "b": est["bytes"], "n": est["docs"], "big": big})
     doc = {"id": "storage", "updated_at": now.isoformat(timespec="seconds"), "estimate": est, "export_calls": calls,
            "collections": cen["collections"], "largest": big, "warnings": warnings, "line": line,

@@ -56,12 +56,35 @@ STAT_KEYS = ("trades", "win_rate", "avg_ret", "profit_factor", "avg_hold", "trad
 
 
 # ----------------------------------------------------------------------------- state
+def _index_rows(state_dir) -> list:
+    """Rows of the research index (archive/research_index-NN): one per settled idea that left the live log."""
+    from . import archive as AR
+    return AR.all_rows(state_dir, "research_index") if state_dir else []
+
+
 def load_ideas(state_dir) -> dict:
-    return {k: v["doc"] for k, v in load_collection(state_dir, "research").items()} if state_dir else {}
+    """Every idea: the live log, then the settled ones from the research index (Dec 1, 2026: settled ideas leave the
+    log after RESEARCH_HOT_DAYS so it stays small for years; duplicate checks and re-tests still see them all)."""
+    if not state_dir:
+        return {}
+    out = {k: v["doc"] for k, v in load_collection(state_dir, "research").items()}
+    for r in _index_rows(state_dir):
+        iid = r.get("id")
+        if iid and iid not in out and isinstance(r.get("idea"), dict):
+            out[iid] = dict(r["idea"], id=iid, archived=True)
+    return out
 
 
 def load_results(state_dir) -> dict:
-    return {k: v["doc"] for k, v in load_collection(state_dir, "research_results").items()} if state_dir else {}
+    """Every result in the live log, plus the latest result of each settled idea (from the research index)."""
+    if not state_dir:
+        return {}
+    out = {k: v["doc"] for k, v in load_collection(state_dir, "research_results").items()}
+    for r in _index_rows(state_dir):
+        lt = r.get("latest")
+        if isinstance(lt, dict) and lt.get("id") and lt["id"] not in out:
+            out[lt["id"]] = dict(lt, idea_id=lt.get("idea_id") or r.get("id"), archived=True)
+    return out
 
 
 def latest_results(results: dict) -> dict:
@@ -1283,6 +1306,7 @@ def cmd_next(state_dir, out_dir, data_dir=None):
         res["today"] = {"error": repr(ex)[:200]}
     try:  # what the desk already knows for good: read before designing anything
         from . import lessons as LS
+        res["principles"] = LS.principle_lines(LS.load_principles(state_dir))   # the standing conclusions, every lesson distilled
         res["lessons"] = LS.brief(LS.load(state_dir))
     except Exception:
         res["lessons"] = []

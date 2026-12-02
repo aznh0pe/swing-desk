@@ -2,6 +2,8 @@
 
     python -m engine.lessons list --state S
     python -m engine.lessons add  --state S --out O --topic T --lesson "..." [--evidence "..."] [--by "daily review"]
+    python -m engine.lessons principles      --state S
+    python -m engine.lessons save-principles --state S --file principles.json --out O
 
 The research log remembers every idea and its verdict; this registry remembers the conclusions that outlive any
 one idea (a ceiling that was measured, a rule that was tried and did not help, a trap that cost a week), so the
@@ -19,12 +21,23 @@ import re
 from . import calendar as cal
 from .portfolio import load_collection
 
+PRINCIPLES_MAX_BYTES = 50_000   # learning/principles: the desk's standing conclusions, never more than this
+PRINCIPLES_MAX = 80
+# Dec 1, 2026 (the owner: keep learning for years, no end date): the registry grows by a few lessons a day and a run
+# reads the newest 60, so a lesson learned a year ago would drop out of view while still true. Every week the
+# recalibration distils the lessons added since into learning/principles: at most 80 standing conclusions, merged and
+# rewritten as the evidence grows, each naming where it comes from. Every run reads the principles and the newest
+# lessons; the full registry stays on file (learning/lessons, then the lessons collection) and on the dashboard.
+
 TOPICS = ("strategy design", "grading", "portfolio", "universe", "market conditions", "execution", "operations", "research method")
 
 
 ROLL_AT = 150_000     # bytes: when learning/lessons passes this, its older lessons move to an archive document
 HEAD_KEEP = 60_000    # bytes of the newest lessons that stay in learning/lessons after that
-SHARD = re.compile(r"^lessons_(\d{3})$")
+SHARD = re.compile(r"^lessons_(\d{3}|\d{8}-\d{4})$")
+SHARD_COLLECTION = "lessons"   # Dec 1, 2026: older lessons go to their own collection, so the daily review's export
+#                                of "learning" stays the same size for years (it reads the newest 60 lessons) while
+#                                every lesson is still kept and shown on the dashboard
 
 
 def load(state_dir) -> dict:
@@ -34,8 +47,10 @@ def load(state_dir) -> dict:
     col = load_collection(state_dir, "learning") if state_dir else {}
     doc = dict((col.get("lessons") or {}).get("doc") or {})
     head = list(doc.get("items") or [])
-    shards = sorted(k for k in col if SHARD.match(k))
-    doc["items"] = [it for k in shards for it in (col[k]["doc"].get("items") or [])] + head
+    more = {**{k: v for k, v in col.items() if SHARD.match(k)},
+            **({k: v for k, v in load_collection(state_dir, SHARD_COLLECTION).items() if SHARD.match(k)} if state_dir else {})}
+    shards = sorted(more)
+    doc["items"] = [it for k in shards for it in (more[k]["doc"].get("items") or [])] + head
     doc["_head"], doc["_shards"] = len(head), shards
     return doc
 
@@ -56,9 +71,10 @@ def documents(new: dict, old: dict, now=None) -> tuple[dict, dict | None]:
                 break
             keep.insert(0, it)
         moved = head["items"][:len(head["items"]) - len(keep)]
-        aid = f"lessons_{len(shards) + 1:03d}"
+        aid = f"lessons_{now.strftime('%Y%m%d-%H%M')}"
         archive = {"id": aid, "items": moved, "archived_at": now.isoformat(timespec="seconds"),
-                   "about": "Older lessons of the desk's permanent registry (continued in learning/lessons). Never trimmed."}
+                   "about": "Older lessons of the desk's permanent registry (continued in learning/lessons). Never trimmed.",
+                   "collection": SHARD_COLLECTION}
         head["items"], shards = keep, shards + [aid]
     head["archives"], head["count"] = shards, len(new["items"])
     return head, archive
@@ -94,9 +110,41 @@ def brief(doc: dict, limit: int = 60) -> list:
     return [f"[{it.get('date')}] {it.get('topic')}: {it.get('lesson')}" for it in items]
 
 
+def load_principles(state_dir) -> dict:
+    col = load_collection(state_dir, "learning") if state_dir else {}
+    return dict((col.get("principles") or {}).get("doc") or {})
+
+
+def principle_lines(doc: dict) -> list:
+    return [f"{it.get('topic')}: {it.get('principle')}" for it in doc.get("items") or []]
+
+
+def check_principles(items) -> list:
+    """What is wrong with a new set of principles (empty when it can be saved)."""
+    from . import storage as ST
+    bad = []
+    if not isinstance(items, list) or not items:
+        return ["principles must be a non-empty list of {topic, principle, evidence}"]
+    if len(items) > PRINCIPLES_MAX:
+        bad.append(f"{len(items)} principles: at most {PRINCIPLES_MAX}; merge the ones that say related things")
+    for i, it in enumerate(items):
+        if not isinstance(it, dict) or not isinstance(it.get("principle"), str):
+            bad.append(f"item {i}: needs a text field \"principle\"")
+            continue
+        n = len(" ".join(it["principle"].split()))
+        if n < 20 or n > 600:
+            bad.append(f"item {i}: a principle is one to three plain sentences (20-600 characters), this one is {n}")
+        if it.get("topic") not in TOPICS:
+            bad.append(f"item {i}: topic must be one of {', '.join(TOPICS)}")
+    if ST.doc_bytes({"items": items}) > PRINCIPLES_MAX_BYTES:
+        bad.append(f"{ST.doc_bytes({'items': items}):,} bytes: at most {PRINCIPLES_MAX_BYTES:,}; shorten or merge")
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["list", "add"])
+    ap.add_argument("cmd", choices=["list", "add", "principles", "save-principles"])
+    ap.add_argument("--file", default=None)
     ap.add_argument("--state", default=None)
     ap.add_argument("--out", default=None)
     ap.add_argument("--topic", default="strategy design", help=" | ".join(TOPICS))
@@ -108,6 +156,51 @@ def main():
     if a.cmd == "list":
         print(json.dumps({"count": len(doc["items"]), "lessons": brief(doc, 500)}, indent=1))
         return
+    if a.cmd == "principles":
+        pr = load_principles(a.state)
+        through = str(pr.get("through") or "")
+        new = [it for it in doc["items"] if str(it.get("date") or "") >= through]   # the day itself again: a lesson added after the save
+        head_from = min([str(it.get("date") or "") for it in doc["items"][len(doc["items"]) - doc.get("_head", 0):]] or [""])
+        print(json.dumps({"principles": pr.get("items") or [], "through": through or None, "count": len(pr.get("items") or []),
+                          "new_lessons": [{"date": it.get("date"), "topic": it.get("topic"), "lesson": it.get("lesson"),
+                                           "evidence": it.get("evidence")} for it in new],
+                          "complete": not through or head_from <= through or bool(doc.get("_shards")),
+                          "how": (f"Merge the new lessons into the principles: keep every principle the evidence still supports, "
+                                  "rewrite one when a lesson sharpens or contradicts it (say so in its evidence), add one for a "
+                                  "conclusion that is new, merge ones that say related things. Each: topic, principle (one to three "
+                                  f"plain sentences with the numbers), evidence (the lessons or tests it rests on). At most "
+                                  f"{PRINCIPLES_MAX}, {PRINCIPLES_MAX_BYTES // 1000} KB in all.")}, indent=1))
+        return
+    if a.cmd == "save-principles":
+        if not (a.out and a.file):
+            ap.error("save-principles needs --file and --out")
+        items = json.loads(pathlib.Path(a.file).read_text())
+        items = items.get("items") if isinstance(items, dict) else items
+        bad = check_principles(items)
+        if bad:
+            print("PRINCIPLES NOT SAVED: " + "; ".join(bad))
+            raise SystemExit(1)
+        old = load_principles(a.state)
+        now = cal.now_pt()
+        through = max([str(it.get("date") or "") for it in doc["items"]] or [now.date().isoformat()])
+        new = {"id": "principles", "updated_at": now.isoformat(timespec="seconds"), "through": through,
+               "items": [{"topic": it["topic"], "principle": " ".join(it["principle"].split()),
+                          "evidence": " ".join(str(it.get("evidence") or "").split())[:400]} for it in items],
+               "about": ("The desk's standing conclusions, distilled every week from every lesson on file (learning/lessons "
+                         "and the lessons collection); every run reads them before designing or changing anything.")}
+        out = pathlib.Path(a.out)
+        d = out / "docs" / "learning"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "principles.json").write_text(json.dumps(new, default=str))
+        if a.state and pathlib.Path(a.state).exists():
+            (pathlib.Path(a.state) / "learning").mkdir(parents=True, exist_ok=True)
+            (pathlib.Path(a.state) / "learning" / "principles.json").write_text(json.dumps(new, default=str))
+        w = {"op": "set", "collection": "learning", "doc_id": "principles", "file_path": str((d / "principles.json").resolve())}
+        if old:
+            w["if_version"] = "VERSION_OF_learning/principles"
+        (out / "writes.json").write_text(json.dumps([[w]], indent=1))
+        print(json.dumps({"saved": len(new["items"]), "through": through, "writes": str(out / "writes.json")}))
+        return
     if not a.out:
         ap.error("add needs --out")
     new, added = add(doc, a.topic, a.lesson, a.evidence, a.by)
@@ -118,18 +211,20 @@ def main():
         d = out / "docs" / "learning"
         d.mkdir(parents=True, exist_ok=True)
         chunk = []
-        targets = [d] + ([pathlib.Path(a.state) / "learning"] if a.state and pathlib.Path(a.state).exists() else [])
         for one in ([archive] if archive else []) + [head]:
+            coll = one.get("collection") or "learning"
+            dd = out / "docs" / coll
+            targets = [dd] + ([pathlib.Path(a.state) / coll] if a.state and pathlib.Path(a.state).exists() else [])
             for t in targets:   # the state copy too, so the next add in the same run starts from this one
                 t.mkdir(parents=True, exist_ok=True)
                 (t / f"{one['id']}.json").write_text(json.dumps(one, default=str))
-            w = {"op": "set", "collection": "learning", "doc_id": one["id"], "file_path": str((d / f"{one['id']}.json").resolve())}
+            w = {"op": "set", "collection": coll, "doc_id": one["id"], "file_path": str((dd / f"{one['id']}.json").resolve())}
             if one["id"] == "lessons" and (doc.get("_head") or doc.get("_shards") or doc.get("updated_at")):
                 w["if_version"] = "VERSION_OF_learning/lessons"
             chunk.append(w)
         (out / "writes.json").write_text(json.dumps([chunk], indent=1))
         if archive:
-            res["archived"] = f"{len(archive['items'])} older lessons moved to learning/{archive['id']}"
+            res["archived"] = f"{len(archive['items'])} older lessons moved to {SHARD_COLLECTION}/{archive['id']}"
     else:
         res["note"] = "not added: empty, too short, or the same as a lesson already on file"
     print(json.dumps(res, indent=1))

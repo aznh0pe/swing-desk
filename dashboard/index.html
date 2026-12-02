@@ -1623,12 +1623,17 @@ function viewLab() {
 }
 // the desk's permanent lessons (learning/lessons): newest first, grouped only by date, never trimmed
 function viewLessons() {
-  const items = Object.keys(S.learning || {}).filter((k) => /^lessons(_\d{3})?$/.test(k)).flatMap((k) => S.learning[k].items || []).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const items = [...Object.keys(S.learning || {}).filter((k) => /^lessons(_\d{3})?$/.test(k)).map((k) => S.learning[k]), ...(S.lessonShards || [])]
+    .flatMap((d) => d.items || []).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
   if (!items.length) return "";
   const row = (it) => `<div class="lesson"><div class="small muted">${esc(dShort(it.date))} · ${esc(it.topic || "")}</div><div>${esc(it.lesson || "")}</div>${it.evidence ? `<div class="small muted">From: ${esc(it.evidence)}</div>` : ""}</div>`;
   const first = items.slice(0, 6), rest = items.slice(6);
+  // Dec 1, 2026: the standing principles, distilled every week from every lesson (learning/principles)
+  const pr = (S.learning || {}).principles, prItems = (pr && pr.items) || [];
+  const prRow = (it) => `<div class="lesson"><div class="small muted">${esc(it.topic || "")}</div><div>${esc(it.principle || "")}</div>${it.evidence ? `<div class="small muted">From: ${esc(it.evidence)}</div>` : ""}</div>`;
+  const prHtml = prItems.length ? `<div class="panel"><div class="small muted">Standing principles · ${prItems.length}, distilled weekly from every lesson (through ${esc(dShort(pr.through))})</div>${prItems.slice(0, 5).map(prRow).join("")}${prItems.length > 5 ? `<details><summary class="small">Show ${prItems.length - 5} more principles</summary>${prItems.slice(5).map(prRow).join("")}</details>` : ""}</div>` : "";
   return `<section class="section" id="lessons"><div class="section-head"><h2>What the desk has learned</h2><span class="meta">${items.length} lessons kept for good · every new design starts from them</span></div>
-    <div class="panel">${first.map(row).join("")}${rest.length ? `<details><summary class="small">Show ${rest.length} more</summary>${rest.map(row).join("")}</details>` : ""}</div></section>`;
+    ${prHtml}<div class="panel">${first.map(row).join("")}${rest.length ? `<details><summary class="small">Show ${rest.length} more</summary>${rest.map(row).join("")}</details>` : ""}</div></section>`;
 }
 function stat(k, v) { return `<div><div class="k">${k}</div><div class="v">${v ?? "–"}</div></div>`; }
 // same bar as engine/strategies.py ENABLE_RULE; used only if a backtest document predates the checks
@@ -2058,6 +2063,8 @@ document.addEventListener("pointerup", ptrUp, true); document.addEventListener("
   setInterval(() => { const sig = runHealth().items.map((i) => i.state).join(","); if (sig !== healthSig) { healthSig = sig; rerender(); } }, 60000);
   db.collection("research").orderBy("created_at", "desc").limit(400).onSnapshot((s) => { S.research = list(s); rerender(); }, onErr("research"));
   db.collection("learning").limit(60).onSnapshot((s) => { S.learning = Object.fromEntries(list(s).map((d) => [d.id, d])); rerender(); }, onErr("learning record"));
+  // Dec 1, 2026: older lessons live in their own collection (engine/lessons.py SHARD_COLLECTION); the newest 20 shards
+  db.collection("lessons").orderBy("archived_at", "desc").limit(20).onSnapshot((s) => { S.lessonShards = list(s); rerender(); }, onErr("lessons"));
   db.collection("research_results").orderBy("tested_at", "desc").limit(600).onSnapshot((s) => { S.results = list(s); rerender(); }, onErr("research results"));
   db.collection("journal").orderBy("date", "desc").limit(60).onSnapshot((s) => { S.journal = list(s); rerender(); }, onErr("journal"));
   db.doc("strategy/params").onSnapshot((d) => { S.params = d.exists ? d.data() : null; rerender(); }, onErr("strategy params"));

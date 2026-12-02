@@ -1,0 +1,122 @@
+"""The Operations runbook: how the desk works today. engine.docs renders it at the top of the project doc
+"Swing Desk - Operations & Reliability", above the recent changes. Edit it here when the way the desk works changes
+(and say what changed in a dated change entry); it ships with every engine publish. No trades, alerts or personal
+details belong here: this file is in the public repository."""
+
+RUNBOOK = r"""
+How the desk runs, as of the engine this doc was rendered with. Times are Pacific. Changes are listed below the
+runbook (the last 30 days); older ones are in the yearly "Operations digest" and, whole, in the vault.
+
+## The parts
+
+- **Dashboard** (a Claude artifact) with its database: alerts, scans, positions (trades), the money ledger, the
+  journal, the strategy parameters and backtest report, the research log and its index, the lessons registry.
+- **Vault** ("Swing Desk Vault 1", a second artifact with its own database, engine/vault.py): the desk's history,
+  written once and never edited. Its status page shows what it holds. A new vault is started from the chat when
+  one nears 60% of its size (the daily review warns months ahead), so the history has no end date.
+- **Engine** (Python): scanner, grader, learning review, research, recalibration, exports, housekeeping, project
+  docs. Published with the dashboard as engine/<file>.py.txt (the publisher refuses .py); every run loads that
+  copy first. The repository (aznh0pe/swing-desk, public: code, prompts, research specs, never trades, alerts or
+  personal details) is the source of record and the fallback.
+- **Market data**: a GitHub Action refreshes prices every 10 minutes on trading days into the public data branch;
+  a daily bar counts only once its regular session is over (overnight trading from Dec 7, 2026 changes nothing).
+- **Scheduled tasks** (this project only; their ids are in ops/schedule.json): pre-market check 5:17 AM (backup
+  5:47), pre-close scan 12:25 PM (backup 12:38), post-close scan 2:05 PM (backup 2:53), daily learning review 3:12
+  PM (backup 4:23), weekly recalibration Saturday 10:14 AM (backup Sunday 10:23), weekend refresh Sunday 4:17 PM
+  (backup 5:07), Scan now (dashboard button), promotion and wider-list checks (on demand), and one early pre-close
+  scan per half day (listed in engine/calendar.py HALF_DAY_SCANS; the post-close scan warns 45 days ahead).
+- **Project docs**: this one, the Learning Journal and the Strategy Playbook, plus a digest per year of the first
+  two. The engine writes the Journal and this doc from the database (engine/docs.py); the weekly recalibration
+  rewrites the Playbook.
+
+## How every run works
+
+1. Load the tools, load the engine copy (renamed back from .py.txt), check its fingerprint.
+2. Export the state with `python3 -m engine.export plan <task>` and make every call it prints: every collection in
+   pages, the ones that grow every day in date windows, never one sorted query for a whole collection.
+3. Run the engine step, then save with `python3 -m engine.writes show <writes.json>`: each chunk is passed to the
+   database exactly as printed. A write to a document that exists is pinned to its version; "VERSION_OF_<id>" means
+   get that document first and put its version there. Nothing a machine wrote is retyped by hand.
+4. Read the saves back. Anything that failed, was refused, retried or fell back is a run problem: it leads the
+   email and its headline, shows as a red banner on the dashboard and, for runs without an email, goes out as a
+   phone alert. A backup check re-runs a run that failed or never ran.
+
+## News on what you hold
+
+Every scan reads the news on every stock position and every order. Searches start with the recent month (the
+previous and current month through the 10th), then the undated name and ticker, then the day; positions and orders
+get eight searches. A dated item about the company counts (headline, press release, filing, dividend notice,
+rating change). A position whose newest item read is over a week old is sent back for its remaining searches; a
+position still unverified is a run problem. A newer clean read from a check of the last 3 days stays on the card
+unless a later check finds a caution or an avoid. Caution and avoid stay until a later check re-reads that stock.
+
+## Storage for the long term
+
+Limits: a database holds 100 MB and 25,000 documents, one document 256 KB, one reply a few MB; the project's
+knowledge store 2 million. Every kind of record has a growth rate and a retention rule; engine/capacity.py adds them
+up year by year from rates set above the live ones, and the tests fail if the dashboard would pass half of a limit
+within 20 years (a document 70%), so a new record cannot ship without its rule. Old history goes to the vault, so
+the dashboard stays the same size for decades.
+
+| Record | Kept whole in the dashboard | Then |
+|---|---|---|
+| Scans | 30 days (never the newest 60) | the vault |
+| Alerts | 120 days (an open trade's alert stays) | the vault |
+| Research results replaced by a newer one | 90 days | the vault |
+| Journal documents | 120 days | the vault |
+| Research ideas (last test over 90 days ago, not a candidate, not live) | while active | the vault, plus one row in the dashboard's research index |
+| Run receipts (runs), unused backtest detail documents | 3 days | deleted |
+| Lessons registry | the newest in learning/lessons | older ones in the lessons collection, kept |
+| Journal and Operations doc entries | 10 and 30 days in the doc | one line in the year's digest (the project keeps 5 years of digests); whole in the vault |
+| Trades, ledger, parameters, backtest report, settings | always | (see open items) |
+
+Two steps, a run apart, for everything that moves: a record is written whole and compressed into the vault
+(archive/<kind>-<date>-<NN>, format 2, parts under 150 KB, engine/archive.py); its own document is deleted on a
+later run, only once the vault has been read back holding it. If the vault cannot be read, nothing moves and the
+review says so. A write to a new document never overwrites one that exists. The research engine reads the research
+index as if the settled ideas were still in the log, so duplicate checks, re-tests (nothing is rejected for good)
+and the queue see every idea ever tested.
+
+Every daily review measures storage (learning/storage, one "Storage:" line in the journal) and warns weeks ahead:
+a document at 70% of its limit or due to reach it within 45 days, the database at 60% or due to fill within 120
+days, an export over 80 calls, growth faster than the capacity model assumes, dated work coming due within 180
+days, and the vault (housekeeping keeps its tally in the vault's meta/vault) nearing 45% of its size. A warning is
+a run problem.
+
+## Procedures from the Swing Desk chat
+
+- **A problem is fixed the same day**: find the cause, fix it with a test named after what went wrong, run the full
+  suite, publish, commit (with the attribution trailer) and push, mark the run's document fixed with
+  "issues_resolved" as a list of {issue (its exact text), fix, at} and read it back, then record a lesson, a
+  Journal entry and a change entry here (engine.docs add), and check each save.
+- **Publishing**: `python3 ops/build_prompts.py --artifact <url> --out ops/generated` (no change to ops/generated
+  means no prompt rollout), `python3 ops/publish_engine.py`, publish the files it lists, compare checksums
+  (index.html is served inside a standard page wrapper; only the wrapper may differ), commit, push. Never publish
+  during 12:20-12:45, 2:00-2:30 or 3:10-3:40 PM on weekdays, or around the Saturday 10:14 AM, Sunday 10:23 AM and
+  Sunday 4:17 / 5:07 PM runs and the 5:17 / 5:47 AM checks.
+- **Prompt changes** are rolled out from the chat (scheduled runs cannot change scheduled tasks) with the exact
+  text of ops/generated/<file>.md, task and backup together, in the same sitting as the engine change they need.
+- **One-off notes runs** start at least 10 minutes ahead (check the real time first), write a small receipt to
+  the runs collection, and are deleted only after the receipt shows they finished.
+- Never list every scheduled task (others belong to other projects), never change a task's model, never touch
+  another project's tasks, and never fire Scan now unless the owner asks.
+
+## Where to look
+
+- Dashboard: the Overview banner (problems, fixed notes), Scans -> Today's runs, the Strategy lab, the journal.
+- The Learning Journal doc (the last 10 days) and its yearly digest; this doc's recent changes and digest.
+- In the database (from the chat): learning/storage, journal/<date>, runs/*, archive/research_index-*,
+  archive/digest-*; in the vault: archive/<kind>-<date>-<NN> (scans, alerts, results, journal, research, doctext)
+  and meta/vault (its tally).
+
+## Open items, with dates
+
+- strategy/params (160 KB of 256 KB) is split like the backtest report on Sat Dec 5, 2026, after the weekly run.
+- The Strategy Playbook is rewritten whole by the weekly run; rendering it from the parameters (bounded by the
+  number of strategies) is planned with the params split.
+- Trades and the ledger are kept whole and the dashboard reads them whole (about 1,400 documents a year): a yearly
+  roll-up into the vault is due by Jun 30, 2028 (engine/capacity.py ROLLUP_BY); the daily review asks for it 180
+  days ahead.
+- Research index rows older than 5 years and lesson documents older than 3 move to the vault by Jun 30, 2031
+  (TIERING_BY), asked for the same way.
+"""

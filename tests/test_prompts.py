@@ -87,3 +87,16 @@ def test_the_backup_review_check_ignores_other_journal_entries(tmp_path):
     """A promotion-check entry written earlier the same day must not pass for the daily review."""
     text = _build(tmp_path)["backup_learning"]
     assert '"-weekly", "-checks" or "-checks-" plus a number' in text
+
+
+def test_the_review_moves_history_to_the_vault_and_writes_the_docs_through_the_engine(tmp_path):
+    """Dec 1, 2026: history goes to the vault, the project docs are rendered by engine.docs, principles weekly."""
+    fresh = _build(tmp_path)
+    for name in ("learning", "backup_learning"):
+        t = fresh[name]
+        assert "python3 -m engine.docs daily --state $W/state --vault $W/hk/vault --entry $W/entry.md --out $W/docs --files $F" in t
+        assert "a chunk marked ON URL <the vault> goes to the vault, never the dashboard" in t and "VAULT NOT READ" in t
+        assert "never project_read or edit them" in t and "project_read it, add the entry at the top" not in t
+        assert '"principles" (the standing conclusions' in t
+    for name in ("weekly", "backup_weekly"):
+        assert "python3 -m engine.lessons save-principles --state $W/state --file $W/principles.json --out $W/pr" in fresh[name]
