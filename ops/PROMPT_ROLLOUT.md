@@ -50,3 +50,12 @@ into learning/principles). All updated from the chat with the exact text of ops/
 - [x] backup weekly   trig_01XCwqgr1TMFQuHDDY1drXFa
 The project docs were moved into the database by a one-off run the same night (receipt runs/chat-20261201-docs-seed);
 until a doc is seeded, engine.docs never replaces it (NOT SEEDED is reported instead).
+
+## Dec 1, 2026 (9:40 PM): expected first refusal of a project doc save
+
+The 9:35 PM notes run showed that the first project_write of a doc whose text was never read in that session is
+refused once and the identical second write is accepted. Daily review step 8 now says so (send the same
+project_write once more, don't report it; any other refusal, or a second one, goes to ISSUES), and engine.docs
+prints the same note. Only these two prompts changed, from the chat with the exact text of ops/generated.
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
