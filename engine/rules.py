@@ -433,11 +433,21 @@ def validate(spec: dict) -> list[str]:
 
 
 def signature(spec: dict) -> str:
-    """Rule fingerprint used to spot a duplicate idea under a different name."""
+    """Rule fingerprint used to spot a duplicate idea under a different name.
+
+    Dec 1, 2026: it covered the entry only, so an idea's reward-equal-risk form (same entry, different stop and
+    target) was refused as "same rules", and the daily review had to bolt an extra condition onto its own design
+    to get it tested. Two ideas are the same only when the whole trade is: entry, market conditions and exits."""
     pr = (combos(spec) or [{}])[0]
+    sub = lambda v: re.sub(r"\s+", "", json.dumps(subst(v, pr) if isinstance(v, str) else v, sort_keys=True, default=str))
     conds = sorted(re.sub(r"\s+", "", str(subst(c, pr))) for c in spec.get("conditions") or [])
     en = spec.get("entry") or {}
-    return json.dumps([spec.get("universe", "all"), en.get("kind", "limit_next"), conds])
+    st, tg = spec.get("stop") or {}, spec.get("target") or {}
+    exits = [sub({k: (subst(v, pr) if isinstance(v, str) else v) for k, v in st.items()}),
+             sub({k: (subst(v, pr) if isinstance(v, str) else v) for k, v in tg.items()}),
+             sub(spec.get("exit", "none")), sub(spec.get("max_hold", 7)), sub(en.get("price", "close"))]
+    return json.dumps([spec.get("universe", "all"), en.get("kind", "limit_next"), conds,
+                       sorted(spec.get("market_conditions") or []), exits])
 
 
 def describe(spec: dict) -> str:

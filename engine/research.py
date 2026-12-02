@@ -1290,6 +1290,39 @@ def cmd_next(state_dir, out_dir, data_dir=None):
     print(json.dumps(res, indent=1))
 
 
+# Dec 1, 2026: the daily review started four research tests at once on one machine; two ran out of memory and were
+# stopped before writing anything. A test or a state scan now waits for any other one on the machine to finish, so
+# tests started together run one after another instead of failing.
+RESEARCH_LOCK = pathlib.Path("/tmp/swing-desk-research.lock")
+RESEARCH_LOCK_WAIT_S = 1800
+
+
+def _one_at_a_time(log=None):
+    import sys
+    log = log or (lambda m: print(m, file=sys.stderr, flush=True))
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    f = open(RESEARCH_LOCK, "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        log("Another research test is running on this machine; this one waits for it (tests run one at a time so "
+            "none runs out of memory).")
+    t0 = time.time()
+    while time.time() - t0 < RESEARCH_LOCK_WAIT_S:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            log(f"Started after waiting {time.time() - t0:.0f}s for the other research test.")
+            return f
+        except OSError:
+            time.sleep(2)
+    log("Waited 30 minutes for another research test; running anyway.")
+    return f
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["next", "add", "test", "seed", "states"])
@@ -1308,6 +1341,7 @@ def main():
     if a.cmd == "states":
         if not (a.spec and a.data):
             ap.error("states needs --spec and --data")
+        _lock = _one_at_a_time()
         return cmd_states(a.spec, a.data, a.out, a.split)
     ideas = load_ideas(a.state)
     now = cal.now_pt()
@@ -1327,6 +1361,7 @@ def main():
     # test
     if not a.data:
         ap.error("test needs --data")
+    _lock = _one_at_a_time()
     specs, to_add, by_idea = [], [], {}
     if a.spec:
         raw = json.loads(pathlib.Path(a.spec).read_text())
