@@ -1123,6 +1123,8 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
         scan_doc["position_news_status"] = {str(p.get("ticker", "")).upper(): {
             "status": "etf" if (scan_doc["news_names"].get(str(p.get("ticker", "")).upper()) or [None, "stock"])[1] == "etf"
             else "not_checked"} for p in positions}
+    from .postprocess import prior_position_reads
+    scan_doc["position_news_prior"] = prior_position_reads(state, [p.get("ticker") for p in positions], now.isoformat())
     pn = carried_position_news(state, [p.get("ticker") for p in positions])
     if pn:
         scan_doc["position_news"] = pn

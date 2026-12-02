@@ -125,6 +125,32 @@ def _scans_newest_first(state):
                   key=lambda d: str(d.get("started_at", "")), reverse=True)
 
 
+PRIOR_READ_DAYS = 3
+
+
+def prior_position_reads(state: dict | None, held, now_iso: str | None = None) -> dict:
+    """For each held ticker, the newest "clean through" date an earlier check (last PRIOR_READ_DAYS days) read.
+
+    Dec 1, 2026: the 5:21 AM check read ALLE's news through Nov 30; the 2:07 PM check ran all of its searches and
+    found nothing newer than Nov 5, so the card went from "through Nov 30" back to "through Nov 5". Search results
+    vary from run to run; a newer read that a later check doesn't contradict stays."""
+    held = {str(t).upper() for t in held or []}
+    try:
+        cutoff = (dt.datetime.fromisoformat(now_iso) - dt.timedelta(days=PRIOR_READ_DAYS)).isoformat() if now_iso else ""
+    except Exception:
+        cutoff = ""
+    out = {}
+    for sc in _scans_newest_first(state):
+        if sc.get("status") in ("failed", "closed") or str(sc.get("started_at", "")) < cutoff:
+            continue
+        for tk, st in (sc.get("position_news_status") or {}).items():
+            tk = str(tk).upper()
+            if tk in held and isinstance(st, dict) and st.get("status") == "clean" and st.get("through") \
+                    and str(st["through"]) > str((out.get(tk) or {}).get("through", "")):
+                out[tk] = {"through": str(st["through"])[:10], "note": st.get("note"), "at": sc.get("started_at")}
+    return out
+
+
 def carried_position_news(state: dict | None, held) -> list[dict]:
     """News on positions still held, from the newest scan that news-checked each one (or carries news on it).
 
@@ -256,6 +282,15 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
                 pst[tk] = {"status": "etf"}
             elif v:
                 pst[tk] = {"status": v[0], "through": through.get(tk), "note": v[1]}
+                prior = (scan.get("position_news_prior") or {}).get(tk)
+                if v[0] == "clean" and prior and str(prior.get("through")) > str(through.get(tk) or ""):
+                    try:
+                        when = dt.datetime.fromisoformat(prior["at"]).strftime("%a %-I:%M %p").replace("AM", "am").replace("PM", "pm")
+                    except Exception:
+                        when = "an earlier"
+                    pst[tk] = {"status": "clean", "through": prior["through"], "carried_from": prior.get("at"),
+                               "note": f"{prior.get('note') or 'nothing material'} (read by the {when} check; this check "
+                                       f"found nothing newer than {through.get(tk)})"}
             else:
                 pst[tk] = {"status": "not_checked"}
         scan["position_news_status"] = pst
@@ -425,7 +460,8 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
     for tk in plan_tk:
         if tk in held and (names_.get(tk) or [None, "stock"])[1] != "etf" and tk in verdicts \
                 and verdicts[tk][0] != "unverified" and through.get(tk) and _today:
-            d = through[tk] if isinstance(through[tk], dt.date) else dt.date.fromisoformat(str(through[tk])[:10])
+            eff = max(str(through[tk])[:10], str(((scan.get("position_news_prior") or {}).get(tk) or {}).get("through") or ""))
+            d = dt.date.fromisoformat(eff)
             if (_today - d).days > POSITION_NEWS_FRESH_DAYS:
                 stale[tk] = d.isoformat()
     if stale:

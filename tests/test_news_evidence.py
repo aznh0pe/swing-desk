@@ -246,3 +246,36 @@ def test_a_position_judged_on_an_old_item_is_sent_back_for_newer_news(premarket)
     # a fresh verdict sends nothing back
     out, _, res = _run(premarket, "o5", [f"{t}=clean@2026-11-04:Routine news" for t in s + [premarket["placed"], premarket["featured"]]])
     assert "NEWS_UNVERIFIED" not in res
+
+
+def test_a_newer_clean_read_from_an_earlier_check_is_kept(premarket):
+    """Dec 1, 2026: the 5:21 AM check read ALLE through Nov 30; the 2:07 PM check found nothing newer than Nov 5 after
+    all its searches, and the card went back to Nov 5. A newer clean read that a later check doesn't contradict stays,
+    and the later check isn't sent back for more searches because of it."""
+    s = premarket["stocks"]
+    rest = [f"{t}=clean@2026-11-04:Routine news" for t in s[1:] + [premarket["placed"], premarket["featured"]]]
+    out, _, _ = _run(premarket, "o6", [f"{s[0]}=clean@2026-11-04:Routine news"] + rest)
+    sj = json.loads((out / "scan.json").read_text())
+    sj["scan"]["position_news_prior"] = {s[0]: {"through": "2026-11-04", "note": "Routine news", "at": "2026-11-04T05:21:00-08:00"}}
+    (out / "scan.json").write_text(json.dumps(sj))
+    res = pp.apply(str(out), [f"{s[0]}=clean@2026-10-20:Old conference notice"] + rest, state_dir=str(premarket["st"]))
+    st = json.loads((out / "scan.json").read_text())["scan"]["position_news_status"][s[0]]
+    assert st["status"] == "clean" and st["through"] == "2026-11-04" and "found nothing newer than 2026-10-20" in st["note"]
+    assert "NEWS_UNVERIFIED" not in res
+    # a caution found later is never hidden by an earlier clean read
+    pp.apply(str(out), [f"{s[0]}=caution@2026-10-20:CFO resigned"] + rest, state_dir=str(premarket["st"]))
+    st = json.loads((out / "scan.json").read_text())["scan"]["position_news_status"][s[0]]
+    assert st["status"] == "caution"
+
+
+def test_prior_reads_take_the_newest_clean_date_from_recent_checks():
+    state = {"scans": {
+        "a": {"doc": {"started_at": "2026-12-01T05:21:00-08:00", "status": "ok",
+                      "position_news_status": {"ALLE": {"status": "clean", "through": "2026-11-30", "note": "Zacks"},
+                                               "GEN": {"status": "unverified"}}}},
+        "b": {"doc": {"started_at": "2026-12-01T12:27:00-08:00", "status": "ok",
+                      "position_news_status": {"ALLE": {"status": "clean", "through": "2026-11-05", "note": "Baird"}}}},
+        "old": {"doc": {"started_at": "2026-11-20T05:21:00-08:00", "status": "ok",
+                        "position_news_status": {"GEN": {"status": "clean", "through": "2026-11-19"}}}}}}
+    pr = pp.prior_position_reads(state, ["ALLE", "GEN", "XLP"], "2026-12-01T14:07:00-08:00")
+    assert pr == {"ALLE": {"through": "2026-11-30", "note": "Zacks", "at": "2026-12-01T05:21:00-08:00"}}
