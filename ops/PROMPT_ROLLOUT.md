@@ -59,3 +59,12 @@ project_write once more, don't report it; any other refusal, or a second one, go
 prints the same note. Only these two prompts changed, from the chat with the exact text of ops/generated.
 - [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
+
+## Dec 1, 2026 (10:38 PM): the daily research reads the whole history, by name
+
+Daily review step 6 now names all four things `research next` prints from the desk's history and says how to use
+them: the principles, the newest lessons, the track record (every strategy's graded and live results since its
+first month, by market condition) and the calibration log (every parameter change of the last 60 days). Only these
+two prompts changed, from the chat with the exact text of ops/generated.
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
