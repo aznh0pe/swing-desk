@@ -1307,6 +1307,12 @@ def cmd_next(state_dir, out_dir, data_dir=None):
     try:  # what the desk already knows for good: read before designing anything
         from . import lessons as LS
         res["principles"] = LS.principle_lines(LS.load_principles(state_dir))   # the standing conclusions, every lesson distilled
+        from . import memory as MEM                  # Dec 1, 2026: the desk's own results and its recent calibrations
+        res["track_record"] = {"what": ("Every strategy's real results so far (graded setups since its first month, the last "
+                                        "3 months, your trades, by market condition): start a design from what has worked "
+                                        "and what has not."), "lines": MEM.track_record(state_dir)}
+        res["calibration_log"] = {"what": f"Every parameter change of the last {MEM.CAL_DAYS} days, newest first (the whole "
+                                          "log is kept in learning/changes_<year>).", "lines": MEM.calibration_log(state_dir)}
         res["lessons"] = LS.brief(LS.load(state_dir))
     except Exception:
         res["lessons"] = []

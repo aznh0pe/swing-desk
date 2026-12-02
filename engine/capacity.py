@@ -51,7 +51,8 @@ RULES = {
     "research": f"while active (last test within {EX.RESEARCH_HOT_DAYS} days, a candidate or live), then the vault + the index",
     "research_results": f"the latest per idea while active; replaced ones {EX.RESULTS_KEEP_DAYS} days; then the vault",
     "archive": "dashboard: the research index and the yearly digests only; all other archives are in the vault",
-    "learning": "a few documents of fixed size (lessons head, principles, stats, portfolio, storage)",
+    "learning": ("lessons head, principles, the learning record (last 12 months monthly, 5 folded years, compressed: "
+                 "bounded by the number of strategies, never by time), portfolio, storage, and one calibration log a year"),
     "lessons": "older lessons, kept; to the vault after 3 years (tripwire: TIERING_BY)",
     "docs": "the Journal and Operations entries not yet archived (engine/docs.py)",
     "runs": "3 days",
@@ -132,6 +133,7 @@ def project(years: float, rates: dict | None = None, freeze: dict | None = None)
     lb = nl * tdays_of("lessons") * sl
     add("lessons", math.ceil(lb / 150_000), lb)                 # their own collection, never in the review's export
     add("learning", 0, 0)
+    add("calibration_log", math.ceil(yrs_ := tdays / TD), yrs_ * 40_000)     # learning/changes_<year>, compressed
     for k in ("trades", "ledger"):
         nk, sk = r[k]
         add(k, nk * tdays_of(k), nk * tdays_of(k) * sk)

@@ -111,6 +111,14 @@ def load_collection(state_dir, name) -> dict:
             doc, ver = _unwrap(json.loads(f.read_text()))
         except Exception:
             continue
+        if isinstance(doc.get("packed_z"), str):        # Dec 1, 2026: a document stored with compressed parts
+            import base64
+            import zlib
+            try:
+                doc = {**{k: v for k, v in doc.items() if k not in ("packed_z", "packed_keys")},
+                       **json.loads(zlib.decompress(base64.b64decode(doc["packed_z"])))}
+            except Exception:
+                pass
         doc_id = doc.get("id") or f.stem
         out[doc_id] = {"doc": doc, "version": ver}
     return out

@@ -111,6 +111,22 @@ nearing 45% of its size. A warning is a run problem.
 - Never list every scheduled task, change a task's model, touch another project's tasks, or fire Scan now unless
   the owner asks. The repository is public: no trades, alerts or personal details in it.
 
+## What the desk reads every day to get better
+
+Nothing is kept only to be stored: every daily review starts from the whole history, in a compact form.
+- `research next` prints every idea ever tested with its verdict (the research log and, for settled ideas, the
+  research index), the backlog, the families covered, the standing principles (every lesson distilled, weekly),
+  the newest lessons, the track record (every strategy's graded and live results since its first month, the last
+  3 months and by market condition, from learning/stats) and the calibration log (every parameter change of the
+  last 60 days; the whole log is learning/changes_<year>), and today's market condition.
+- `calibrate learn` grades every setup against what the market did and re-weighs each strategy on its whole record
+  (learning/stats: the last 12 months month by month, older years folded, nothing dropped; live fills count double,
+  a 6-month half-life), and the promotion check replays the desk with every waiting candidate.
+- The weekly recalibration re-tests every strategy and every promoted idea on all the data, re-tests settled ideas
+  in rotation (nothing is rejected for good) and distils the week's lessons into the principles.
+- Raw detail older than its window (alerts, scans, journal documents, replaced results) is in the vaults, whole;
+  the chat can read any of it, and a backup can rebuild any document.
+
 ## Procedures from the Swing Desk chat
 
 - **A problem is fixed the same day**: find the cause, fix it with a test named after what went wrong, run the full

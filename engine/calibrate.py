@@ -2523,10 +2523,20 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         # existing doc: the session reads strategy/params first and fills in if_version
         _write(out, writes, "set", "strategy", "params", doc)
         writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
-    for did, doc in (("stats", stats), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ()):
+    for did, doc in (("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ()):
         _write(out, writes, "set", "learning", did, doc)
         if (state.get("learning") or {}).get(did) or (did == "storage" and prev_st):
             writes[-1]["if_version"] = f"VERSION_OF_learning/{did} (get it first)"
+    try:                                         # Dec 1, 2026: the permanent calibration log (engine/memory.py)
+        from . import memory as MEM
+        upd = MEM.log_update(state_dir, state.get("params_doc"), now)
+        if upd:
+            ldoc, lver = upd
+            _write(out, writes, "set", "learning", ldoc["id"], ldoc)
+            if lver is not None or (state.get("learning") or {}).get(ldoc["id"]):
+                writes[-1]["if_version"] = int(lver) if lver is not None else f"VERSION_OF_learning/{ldoc['id']} (get it first)"
+    except Exception as ex:                      # a log that cannot be built is said, never a lost review
+        journal.setdefault("notes_engine", []).append(f"calibration log not updated: {ex!r}"[:200])
     (out / "writes.json").write_text(json.dumps([writes], indent=1))
     (out / "journal.json").write_text(json.dumps(journal, indent=1, default=str))
     return {"journal": day, "changes": len(changes), "insights": len(insights), "writes": len(writes)}

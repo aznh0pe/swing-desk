@@ -97,6 +97,7 @@ def test_the_review_moves_history_to_the_vault_and_writes_the_docs_through_the_e
         assert "python3 -m engine.docs daily --state $W/state --vault $W/hk/vault --entry $W/entry.md --out $W/docs --files $F" in t
         assert "a chunk marked ON URL <the vault> goes to the vault, never the dashboard" in t and "VAULT NOT READ" in t
         assert "never project_read or edit them" in t and "project_read it, add the entry at the top" not in t
+        assert "send the same project_write once more and do not report it" in t     # Dec 1: a first refusal is expected
         assert '"principles" (the standing conclusions' in t
     for name in ("weekly", "backup_weekly"):
         assert "python3 -m engine.lessons save-principles --state $W/state --file $W/principles.json --out $W/pr" in fresh[name]

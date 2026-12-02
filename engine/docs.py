@@ -299,6 +299,10 @@ def write_out(res: dict, out_dir, files_dir, render_all=False) -> list[str]:
     for path in res.get("retire") or []:
         lines.append(f"REMOVE PROJECT DOC: project_delete path \"{path}\" if the project has it (its lines stay in the "
                      "dashboard database, archive/digest-*; nothing else is needed if it is already gone)")
+    if any(l.startswith("SAVE PROJECT DOC") for l in lines):   # Dec 1, 2026: seen on the first run that saved without reading
+        lines.append("A first refusal of a SAVE that says the doc's current text was not read in this session is expected "
+                     "(these docs are never read, only replaced): send the same project_write once more; it is accepted, "
+                     "and it is not a run problem. Any other refusal, or a second one, is.")
     lines.append("Then delete the files above from the working folder. Never project_read these docs to edit them: "
                  "everything they show comes from the database.")
     return lines

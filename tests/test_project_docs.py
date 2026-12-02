@@ -94,6 +94,7 @@ def test_a_day_adds_one_entry_and_the_doc_is_rendered_from_the_database(tmp_path
     printed = capsys.readouterr().out
     assert f'SAVE PROJECT DOC: project_write path "{DC.DOCS["journal"]["path"]}" with local_path "{(files / "sd-journal.md").resolve()}"' in printed
     assert "DATABASE WRITES" in printed and "Never project_read these docs" in printed
+    assert "send the same project_write once more; it is accepted, and it is not a run problem" in printed
     md = (files / "sd-journal.md").read_text()
     assert md.startswith("# Swing Desk - Learning Journal") and "## 2026-12-02 · Daily learning review" in md
     desk.run(tmp_path, day, [_entry(day)])                                   # the same entry twice: kept once

@@ -10,6 +10,7 @@ learning/portfolio  execution and portfolio lessons: how often orders fill, entr
 from __future__ import annotations
 
 import copy
+import json
 import datetime as dt
 
 import numpy as np
@@ -61,12 +62,14 @@ def _wk_add(c: dict, day) -> None:
 
 
 def eff(c: dict) -> float:
-    """Share of a cell's results that count as independent evidence (1.0 for cells stored before weeks were kept)."""
+    """Share of a cell's results that count as independent evidence (1.0 for cells stored before weeks were kept).
+    A folded year keeps its weeks as two sums ("wk_ind": the independent share of each week added up, "wk_tot": the
+    results), which is all this needs."""
     wk = (c or {}).get("wk") or {}
-    tot = sum(wk.values())
+    tot = sum(wk.values()) + float((c or {}).get("wk_tot") or 0)
     if not tot:
         return 1.0
-    return sum(n / (1.0 + (n - 1) * CLUSTER_RHO) for n in wk.values() if n > 0) / tot
+    return (sum(n / (1.0 + (n - 1) * CLUSTER_RHO) for n in wk.values() if n > 0) + float((c or {}).get("wk_ind") or 0)) / tot
 
 
 def monthly_tallies(alerts: list, shadow: list, closed_trades: list) -> dict:
@@ -120,7 +123,7 @@ def merge_months(prev: dict, fresh: dict, export_complete: bool, oldest_month: s
 
 
 def _age_months(m: str, now) -> float:
-    y, mo = int(m[:4]), int(m[5:7])
+    y, mo = int(m[:4]), (7 if m[5:] == "Y" else int(m[5:7]))     # "YYYY-Y": a folded year, aged from mid-year
     return max(0.0, (now.year - y) * 12 + (now.month - mo))
 
 
@@ -138,8 +141,9 @@ def weighted_record(months: dict, strategy: str, now) -> tuple[float, float]:
     return n, w
 
 
-def summary(months: dict, now) -> dict:
-    """Per-strategy all-time, last-3-months and calm/stress records for the dashboard."""
+def summary(months: dict, now, firsts: dict | None = None) -> dict:
+    """Per-strategy all-time, last-3-months and calm/stress records for the dashboard (firsts: the month each
+    strategy was first graded, kept apart since old years are folded)."""
     out = {}
     for m, cells in (months or {}).items():
         recent = _age_months(m, now) < 3
@@ -157,7 +161,8 @@ def summary(months: dict, now) -> dict:
                 r[k] += c.get(k, 0)
             r["first_month"] = min(r["first_month"], m)
             _cond_acc(r.setdefault("_cond", {}), c, 0.5 ** (_age_months(m, now) / HALF_LIFE_MONTHS) * eff(c))
-    for r in out.values():
+    for st, r in out.items():
+        r["first_month"] = (firsts or {}).get(st) or (r["first_month"][:4] if r["first_month"].endswith("-Y") else r["first_month"])
         tot = r.pop("all_ret")
         r["all_avg_ret"] = round(tot / r["all_n"], 5) if r["all_n"] else None
         r["by_condition"] = _cond_fin(r.pop("_cond", {}))
@@ -778,6 +783,62 @@ def ext_live_policy(stats: dict | None, G: dict) -> dict | None:
                        "recovers or the losing stretch ages out.")}
 
 
+# Dec 1, 2026 (the owner: keep every result forever and use it every day): the record grows by about 20 KB a month
+# (a cell per strategy, grade and month), so learning/stats would have passed the 256 KB a document may hold within
+# a year. The last STATS_MONTHLY months stay month by month (the rules weigh months with a 6-month half-life); older
+# whole years are folded into one cell per year ("YYYY-Y", every count and sum added, nothing dropped; past
+# STATS_YEARS such years the oldest joins the next, where it weighs nothing but still counts all-time), and the
+# month-by-month maps are stored compressed (packed_z, read back by portfolio.load_collection). Every weekly backup
+# keeps the doc as it was that week, so the month-by-month detail of folded years stays in the vault.
+STATS_MONTHLY = 12
+STATS_YEARS = 5           # folded years kept apart; an older one joins the next (all-time totals are never lost)
+STATS_MAPS = ("months", "grade_months", "watch_months", "tier_months")
+
+
+def _deep_add(a: dict, b: dict) -> dict:
+    """a + b, leaf by leaf (numbers added, dicts merged), as a new dict. A cell's week counts ("wk", keyed by week)
+    become two sums once folded (see eff): the weeks of a folded year never meet again."""
+    out = dict(a)
+    for k, v in b.items():
+        if k == "wk" and isinstance(v, dict):      # a folded cell keeps its weeks as two sums (see eff)
+            out["wk_ind"] = round(float(out.get("wk_ind") or 0) + sum(n / (1.0 + (n - 1) * CLUSTER_RHO) for n in v.values() if n > 0), 4)
+            out["wk_tot"] = int(out.get("wk_tot") or 0) + sum(v.values())
+            continue
+        if isinstance(v, dict):
+            out[k] = _deep_add(out.get(k) if isinstance(out.get(k), dict) else {}, v)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and isinstance(out.get(k), (int, float)):
+            out[k] = round(out[k] + v, 6) if isinstance(v, float) or isinstance(out[k], float) else out[k] + v
+        elif k not in out:
+            out[k] = v
+    return out
+
+
+def fold_years(tree: dict, now) -> dict:
+    """Months of whole years that are all older than STATS_MONTHLY months, added into one "YYYY-Y" cell each."""
+    out = {}
+    for m, cells in sorted((tree or {}).items()):
+        y = m[:4]
+        whole_year_old = len(m) == 7 and m[4] == "-" and m[5:].isdigit() and \
+            (now.year * 12 + now.month) - (int(y) * 12 + 12) >= STATS_MONTHLY
+        key = f"{y}-Y" if whole_year_old else m
+        out[key] = _deep_add(out.get(key) or {}, cells or {}) if key != m else cells
+    years = sorted(k for k in out if k.endswith("-Y"))
+    while len(years) > STATS_YEARS:              # the oldest year joins the next (it weighs nothing by then; totals stay)
+        out[years[1]] = _deep_add(out.pop(years[0]), out[years[1]])
+        years = years[1:]
+    return dict(sorted(out.items()))
+
+
+def pack_stats(doc: dict) -> dict:
+    """The document as saved: the month-by-month maps compressed (portfolio.load_collection unpacks packed_z)."""
+    import base64
+    import zlib
+    maps = {k: doc[k] for k in STATS_MAPS if k in doc}
+    raw = json.dumps(maps, separators=(",", ":"), default=str).encode()
+    return {**{k: v for k, v in doc.items() if k not in STATS_MAPS},
+            "packed_z": base64.b64encode(zlib.compress(raw, 9)).decode(), "packed_keys": sorted(maps)}
+
+
 def stats_doc(prev_doc: dict | None, alerts: list, shadow: list, closed_trades: list, export_complete: bool, now,
               watch: list | None = None, wshadow: list | None = None) -> dict:
     fresh = monthly_tallies(alerts, shadow, closed_trades)
@@ -788,7 +849,14 @@ def stats_doc(prev_doc: dict | None, alerts: list, shadow: list, closed_trades: 
     gm = merge_months(prev_gm, grade_tallies(alerts, shadow, closed_trades), export_complete, oldest)
     wm, wids = accumulate_watch(prev_doc, watch or [], wshadow or [], now)
     tm = merge_months((prev_doc or {}).get("tier_months") or {}, tier_tallies(alerts, shadow), export_complete, oldest)
-    return {"updated_at": now.isoformat(timespec="seconds"), "months": months, "summary": summary(months, now),
+    firsts = dict((prev_doc or {}).get("first_months") or {})
+    for m, cells in months.items():
+        if not m.endswith("-Y"):
+            for st in cells or {}:
+                firsts[st] = min(firsts.get(st, m), m)
+    months, gm, wm, tm = (fold_years(t, now) for t in (months, gm, wm, tm))
+    return {"updated_at": now.isoformat(timespec="seconds"), "months": months, "summary": summary(months, now, firsts),
+            "first_months": dict(sorted(firsts.items())),
             "grade_months": gm, "watch_months": wm, "watch_ids": wids, "grade_summary": grade_summary(gm, wm, now),
             "tier_months": tm, "tier_summary": tier_summary(tm, now), "cluster_rho": CLUSTER_RHO,
             "half_life_months": HALF_LIFE_MONTHS,
