@@ -88,7 +88,9 @@ a run problem.
 - **A problem is fixed the same day**: find the cause, fix it with a test named after what went wrong, run the full
   suite, publish, commit (with the attribution trailer) and push, mark the run's document fixed with
   "issues_resolved" as a list of {issue (its exact text), fix, at} and read it back, then record a lesson, a
-  Journal entry and a change entry here (engine.docs add), and check each save.
+  Journal entry and a change entry here (engine.lessons add, engine.docs add --doc journal|ops), and check each
+  save. The chat cannot send file writes to the database, so it hands these to a one-off run with the entries in
+  its prompt; the run writes a receipt to runs/ and is deleted only after the receipt shows it finished.
 - **Publishing**: `python3 ops/build_prompts.py --artifact <url> --out ops/generated` (no change to ops/generated
   means no prompt rollout), `python3 ops/publish_engine.py`, publish the files it lists, compare checksums
   (index.html is served inside a standard page wrapper; only the wrapper may differ), commit, push. Never publish
