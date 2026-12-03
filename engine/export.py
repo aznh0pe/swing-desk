@@ -164,6 +164,28 @@ def alerts_complete(state_dir, n_alerts: int) -> bool:
     return n_alerts < 1000
 
 
+def engine_check(root=None) -> str | None:
+    """Dec 3, 2026: a run loads the engine from the dashboard as a manifest and then its files. A file that failed
+    to load, was not renamed back from .py.txt, or came from an older version while a new one was being published
+    would run as a mix of two engines. The copy is compared with its manifest before anything else runs; a mismatch
+    is read again once, and reported if it stays. None when the copy is whole (or is the repository itself)."""
+    try:
+        from . import version as V
+        chk = V.verify(root) if root else V.verify()
+        if not chk or chk.get("matches_published"):
+            return None
+        got = V.fingerprint(root) if root else V.fingerprint()
+        left = chk.get("not_renamed") or []
+        return ("ENGINE CHECK: the engine copy this run loaded is not the published one: a file is missing, older, or was "
+                "not renamed back from .py.txt" + (f" (still named {', '.join(left[:6])})" if left else "") + ". Before "
+                "anything else, load the engine again exactly as setup step 1a says (read engine/MANIFEST.json, then every "
+                "file in its \"published\" list, then rename the .py.txt files) and run this command again. If this line is "
+                "printed a second time, carry on with this copy and add this sentence to ISSUES: \"The engine copy this run "
+                f"loaded ({got}) did not match the published one ({chk.get('published')}).\"")
+    except Exception:                            # a check that cannot run never stops a run
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["plan"])
@@ -171,6 +193,10 @@ def main(argv=None):
     ap.add_argument("--artifact", required=True)
     ap.add_argument("--out", required=True, help="the out_dir every call writes into")
     a = ap.parse_args(argv)
+    if a.task != "housekeeping":                 # the first engine command of every run: is this copy the published one?
+        line = engine_check()
+        if line:
+            print(line)
     calls, marker = plan(a.task, a.artifact, a.out)
     pathlib.Path(a.out).mkdir(parents=True, exist_ok=True)
     (pathlib.Path(a.out) / MARKER).write_text(json.dumps(marker, indent=1))

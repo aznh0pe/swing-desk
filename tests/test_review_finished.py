@@ -92,3 +92,20 @@ def test_a_run_records_whether_its_engine_copy_is_the_published_one(tmp_path):
     assert V.verify(root) is None                                             # never stops a run
     src = (ROOT / "engine" / "calibrate.py").read_text()
     assert 'journal["engine"] = _ver.info()' in src
+
+
+def test_a_mixed_engine_copy_is_loaded_again_before_anything_runs(tmp_path, capsys):
+    from engine import export as EX
+    assert EX.engine_check() is None                                          # the repository itself: nothing to say
+    root = tmp_path / "copy"
+    shutil.copytree(ROOT / "engine", root / "engine", ignore=shutil.ignore_patterns("__pycache__"))
+    (root / "engine" / "MANIFEST.json").write_text(json.dumps({"fingerprint": V.fingerprint(root)}))
+    assert EX.engine_check(root) is None                                      # a whole copy: nothing printed
+    want = V.fingerprint(root)
+    (root / "engine" / "vault.py").rename(root / "engine" / "vault.py.txt")
+    line = EX.engine_check(root)
+    assert line.startswith("ENGINE CHECK: the engine copy this run loaded is not the published one")
+    assert "(still named vault.py.txt)" in line and "load the engine again exactly as setup step 1a says" in line
+    assert f"did not match the published one ({want})" in line and "add this sentence to ISSUES" in line
+    EX.main(["plan", "scan", "--artifact", "u", "--out", str(tmp_path / "o")])
+    assert capsys.readouterr().out.startswith("EXPORT PLAN (scan)")           # from the repository the plan starts as before

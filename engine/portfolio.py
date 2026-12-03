@@ -197,7 +197,9 @@ def size_position(entry: float, stop: float, capital: float, cash: float, P: dic
                     "which your broker only fills during market hours (no limit orders). "
                     "Place it as a market-hours order or skip.")
     total = round(shares * entry, 2)
-    return {"shares": shares, "fractional": fractional, "total_cost": total,
+    # Dec 3, 2026: what the settings ask for before the count is rounded to whole shares (and before free cash limits
+    # it), so the daily review can measure what rounding costs a small account (engine/growth.py sizing_gap)
+    return {"shares": shares, "shares_wanted": round(min(by_risk, cap_usd / entry), 3), "fractional": fractional, "total_cost": total,
             "risk_usd": round(shares * per_share, 2),
             "pct_of_capital": round(100 * total / capital, 1) if capital > 0 else None,
             "risk_pct_used": rp, "note": note}

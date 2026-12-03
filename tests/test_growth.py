@@ -163,7 +163,9 @@ def test_the_weekly_check_reads_both_periods_and_flags_only_what_holds_in_both()
     assert p["room_by_condition"]["bull_calm"]["idle_no_setup_days"] > 0.7      # four days in five have nothing to place
     g = GR.placement_gain(chk)
     assert g and g["orders_per_free_slot"] in (1.5, 2.0, 3.0)                  # one order per slot leaves a slot empty every time
-    assert len(chk["reading"]) >= 3 and "in 2008-2021 and" in chk["reading"][0] and "invested on average" in chk["reading"][0]
+    assert len(chk["reading"]) >= 3 and "2008-2021, " in chk["reading"][0] and "; 2022-now, " in chk["reading"][0]
+    assert "of the account invested on average" in chk["reading"][0] and chk["reading"][1].startswith("Orders per free slot")
+    assert any(x.startswith("Settings: ") and x.endswith("than yours in both periods.") for x in chk["reading"])
     flags = {f["key"]: f for f in GR.flags(None, None, None, chk)}
     assert flags["orders_per_slot"]["kind"] == "opportunity" and "2008-2021" in flags["orders_per_slot"]["measure"]
     # when the best-scored setups fill, more orders add nothing: no flag
@@ -226,6 +228,9 @@ def test_the_weekly_evidence_is_worked_out_for_the_setup_that_stays_live():
     assert ev["growth_check"]["setups"] == "A+ and weekly top-ups" and "updated" in ev["growth_check"]
     assert [r["per_weekday"] for r in ev["growth_check"]["periods"]["2022-now"]["pace"]] == [1, 2, 3]
     assert len(json.dumps(ev["growth_check"])) < 14_000                        # strategy/params has room for it
+    off = C.weekly_evidence(tr, "2022-01-01", dict(G, topup_ok=False), 5, {"max_open": 2, "risk_pct": 2.0, "max_position_pct": 50.0})
+    assert off["growth_check"]["setups"] == "A+ only (weekly top-ups are off)"
+    assert [r["per_weekday"] for r in off["growth_check"]["periods"]["2022-now"]["pace"]] == [1]
     src = (ROOT / "engine" / "calibrate.py").read_text()
     assert "final_t = ch_t if ok_a else champ_t" in src                        # kept or adopted, never dropped again
     assert 'ev = weekly_evidence(ev_t, split, P["grading"], desk_min, acct)' in src
@@ -243,3 +248,27 @@ def test_the_daily_review_measures_the_account_and_the_research_step_is_told_whe
                           {"line": "Account: +1.0% since Nov 5."})
     assert brief["live"] == "Account: +1.0% since Nov 5." and any("calm bull" in x for x in brief["tested"])
     assert GR.room_brief(None, None)["tested"] == []
+
+
+def test_whole_share_rounding_is_measured_against_what_the_settings_ask_for():
+    # a $5,000 account, 2% risk ($100), 14% cap ($700). ILMN on Nov 10: $214.03, stop $163.40: 1.97 shares wanted, 1 sent
+    def al(i, entry, stop, shares, **kw):
+        return {"id": f"a{i}", "type": "entry", "valid_for": "2026-11-05", "entry": entry, "stop": stop, "shares": shares,
+                "total_cost": round(shares * entry, 2), "pct_of_capital": round(100 * shares * entry / 5000, 1), **kw}
+    alerts = [al(i, 214.03, 163.40, 1) for i in range(10)] + [al(i + 10, 50.0, 45.0, 14) for i in range(10)] \
+        + [al(99, 500.0, 480.0, 1, size_note="No free cash at the moment: size shown assumes a slot frees up.")]
+    z = GR.sizing_gap(alerts, SET | {"max_position_pct": 14}, DAYS)
+    assert z["n"] == 20 and z["avg_size_vs_settings"] == pytest.approx((1 / 1.975 + 1.0) / 2, abs=0.005)   # the capped $50 stock is exact
+    assert z["quarter_smaller_or_more"] == 0.5 and "25% smaller on average" in z["line"] and "2% risk and 14% cap" in z["line"]
+    fl = {f["key"]: f for f in GR.flags(None, None, None, None, z)}
+    assert fl["share_rounding"]["kind"] == "opportunity" and "the owner's risk setting" in fl["share_rounding"]["measure"]
+    assert GR.flags(None, None, None, None, dict(z, n=5)) == [] and GR.sizing_gap([], SET, DAYS) == {"n": 0}
+    # alerts sized before the settings last changed are left out; an alert that carries its own "shares_wanted" is exact
+    assert GR.sizing_gap([dict(a, created_at="2026-11-04T14:00:00-08:00") for a in alerts], SET | {"updated_at": "2026-11-04T05:00:00Z"}, DAYS) == {"n": 0}
+    own = GR.sizing_gap([dict(a, created_at="2026-11-04T14:00:00-08:00", shares_wanted=2.0) for a in alerts[:10]], SET | {"updated_at": "2026-11-04"}, DAYS)
+    assert own["n"] == 10 and own["avg_size_vs_settings"] == 0.5
+    from engine.portfolio import size_position
+    sz = size_position(214.03, 163.40, 5000.0, 5000.0, {"risk": {"risk_pct": 2.0, "max_position_pct": 14.0}}, 80.0, {"risk_pct": 2, "max_position_pct": 14})
+    assert sz["shares"] == 1 and sz["shares_wanted"] == 1.975                 # ILMN, Nov 10: half the size the settings ask for
+    exact = GR.sizing_gap([al(i, 50.0, 45.0, 14) for i in range(20)], SET | {"max_position_pct": 14}, DAYS)
+    assert exact["avg_size_vs_settings"] == pytest.approx(1.0, abs=0.005) and "line" not in exact and GR.flags(None, None, None, None, exact) == []

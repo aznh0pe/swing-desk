@@ -91,5 +91,5 @@ also needs today's date in learning/review_log (written by the review's last ste
 mark is run again in full; the wait for a review still running is 45 minutes. Only these two prompts changed, from
 the chat with the exact text of ops/generated. The engine must be published first (done 12:06 PM): the mark is
 written by the engine, so the new backup check must never meet a review that ran on the older engine.
-- [ ] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
-- [ ] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (12:08 PM)
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (12:22 PM)

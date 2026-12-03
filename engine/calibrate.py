@@ -590,6 +590,7 @@ def weekly_evidence(tr: pd.DataFrame, split, G: dict, min_week: int, acct: dict 
             return pd.concat([ap, pk])
         out["growth_check"] = GR.weekly_check(tr, split, sc, pw, acct, {k: sent_at(v, 1) for k, v in parts.items()},
                                               {n: {k: sent_at(v, n) for k, v in parts.items()} for n in (2, 3)} if on else None)
+        out["growth_check"]["setups"] = "A+ and weekly top-ups" if on else "A+ only (weekly top-ups are off)"
         out["growth_check"]["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     except Exception as ex:  # noqa: BLE001
         out["growth_check"] = {"error": repr(ex)[:200]}
@@ -2575,11 +2576,13 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         acct_doc = GR.account(trades, ledger, state.get("settings") or {}, w["close"], w["close"].index[-1].date(),
                               ((state.get("learning") or {}).get("account") or {}).get("doc"))
         idle = GR.left_idle(alerts, shadow, trades, state.get("settings") or {}, done_s, since=(acct_doc or {}).get("since"))
-        acct_view = {**((acct_doc or {}).get("summary") or {}), "free_slots": {k: v for k, v in idle.items() if k != "days"}}
-        for line in ((acct_doc or {}).get("summary") or {}).get("line"), idle.get("line"):
+        sizing = GR.sizing_gap(alerts, state.get("settings") or {}, done_s)
+        acct_view = {**((acct_doc or {}).get("summary") or {}), "free_slots": {k: v for k, v in idle.items() if k != "days"},
+                     "sizing": sizing}
+        for line in ((acct_doc or {}).get("summary") or {}).get("line"), idle.get("line"), sizing.get("line"):
             if line:
                 insights.append(line)
-        growth_flags = GR.flags((acct_doc or {}).get("summary"), idle, port, (P.get("grading") or {}).get("growth_check"))
+        growth_flags = GR.flags((acct_doc or {}).get("summary"), idle, port, (P.get("grading") or {}).get("growth_check"), sizing)
     except Exception as ex:  # noqa: BLE001
         acct_view = {"error": repr(ex)[:200]}
     journal = {"id": day, "date": day, "created_at": now.isoformat(timespec="seconds"),

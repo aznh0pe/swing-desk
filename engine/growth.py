@@ -336,6 +336,50 @@ def idle_line(o: dict) -> str | None:
     return line
 
 
+# ----------------------------------------------------------------------------- whole shares on a small account
+SIZING_SESSIONS = 20
+ROUNDING_MIN, ROUNDING_GAP = 15, 0.90      # 15+ alerts whose positions average under 90% of the size the settings ask for
+
+
+def sizing_gap(alerts: list, settings: dict, sessions: list[str], window: int = SIZING_SESSIONS) -> dict:
+    """How much smaller the alerts' positions are than the owner's settings ask for, because shares are whole.
+    Dec 3, 2026: the tested account sizes every position to the dollar; a real order is whole shares, rounded down
+    (1.97 shares wanted is 1 share bought). On the tested 2022-now setups that makes a $5,000 account's positions 12%
+    smaller on average and costs it about 4 points a year; at $25,000 the difference is under 1 point."""
+    s = settings or {}
+    rp, mp = _f(s.get("risk_pct"), 2.0), _f(s.get("max_position_pct"), 14.0)
+    first = sessions[-window] if len(sessions) >= window else (sessions[0] if sessions else "")
+    changed = _d(s.get("updated_at"))                      # alerts sized before the settings last changed are not comparable
+    rows = []
+    for a in alerts:
+        if a.get("type", "entry") != "entry" or a.get("status") == "superseded" or _d(a.get("valid_for")) < first:
+            continue
+        sh, entry, tot, pct = _f(a.get("shares")), _f(a.get("entry")), _f(a.get("total_cost")), _f(a.get("pct_of_capital"))
+        if sh <= 0 or a.get("fractional") or a.get("size_note"):
+            continue                                       # a size limited by free cash, or a fractional order, is another matter
+        want = _f(a.get("shares_wanted"))                  # written with the alert since Dec 3, 2026: exact
+        if want <= 0:                                      # older alerts: worked back from the settings in force
+            per = _f(a.get("risk_per_share")) or (entry - _f(a.get("stop")))
+            if min(entry, tot, pct, per) <= 0 or (changed and _d(a.get("created_at")) <= changed):
+                continue
+            capital = tot / (pct / 100)
+            want = min(capital * rp / 100 / per, capital * mp / 100 / entry)
+        if want > 0:
+            rows.append((sh / want, want, sh))
+    if not rows:
+        return {"n": 0}
+    r = np.array([x[0] for x in rows])
+    out = {"n": len(rows), "avg_size_vs_settings": round(float(r.mean()), 3), "quarter_smaller_or_more": round(float((r <= 0.75).mean()), 3),
+           "median_shares_wanted": round(float(np.median([x[1] for x in rows])), 2),
+           "median_shares_sent": float(np.median([x[2] for x in rows])), "risk_pct": rp, "max_position_pct": mp, "sessions": window}
+    if out["avg_size_vs_settings"] < 0.97:
+        out["line"] = (f"Sizing: whole shares made the positions of the last {out['n']} alerts {100 * (1 - out['avg_size_vs_settings']):.0f}% "
+                       f"smaller on average than your {rp:g}% risk and {mp:g}% cap ask for ({_pp(out['quarter_smaller_or_more'], False)} of them "
+                       f"a quarter smaller or more; the middle alert wanted {out['median_shares_wanted']} shares and sent "
+                       f"{out['median_shares_sent']:g}). The tested account figures size every position to the dollar.")
+    return out
+
+
 # ----------------------------------------------------------------------------- the tested setups through the account
 def _one_per_day(sent: pd.DataFrame) -> pd.DataFrame:
     s = sent.sort_values(["signal_date", "score"], ascending=[True, False])
@@ -464,9 +508,8 @@ def settings_grid(acct: dict) -> list:
     return grid
 
 
-_KEEP = ("trades", "win_rate", "avg_ret", "cagr", "max_dd", "trades_per_year", "orders", "fill_share", "fills_past_slots",
-         "avg_invested", "avg_positions", "free_slot_days", "idle_no_setup_days", "slot_left_empty_days",
-         "empty_while_setups_had_no_order")
+_KEEP = ("trades", "win_rate", "cagr", "max_dd", "orders", "fill_share", "avg_invested", "avg_positions", "free_slot_days",
+         "idle_no_setup_days", "slot_left_empty_days")      # kept small: this lives in strategy/params
 
 
 def weekly_check(all_tr: pd.DataFrame, split, sc: float, pw: float, acct: dict | None, sent: dict | None = None,
@@ -533,26 +576,25 @@ def reading(chk: dict) -> list:
     if not a or not b:
         return []
 
-    def two(fn):
-        return f"{fn(a)} in 2008-2021 and {fn(b)} in 2022-now"
-
     def pl(p, k, f="cagr"):
         return _row(p["placement"], "orders_per_free_slot", k).get(f)
 
     def yr(v):
-        return f"{100 * (v or 0):.0f}% a year"
-    out = [f"With the live rules and your settings the tested account was {two(lambda p: _pp(pl(p, 1.0, 'avg_invested'), False))} "
-           f"invested on average ({two(lambda p: str(pl(p, 1.0, 'avg_positions')))} of {chk['account']['max_open']} positions) and "
-           f"grew {two(lambda p: yr(pl(p, 1.0)))} (worst drawdown {two(lambda p: _pp(pl(p, 1.0, 'max_dd')))}).",
-           f"Orders: one order per free slot gives the figures above; two per free slot, cancelling what is still working once "
-           f"the slots are full, {two(lambda p: yr(pl(p, 2.0)))}; an order on every setup (the weekly simulation's own "
-           f"assumption) {two(lambda p: yr(pl(p, 'every setup')))}."]
+        return f"{100 * (v or 0):.1f}%"
+    mo = chk["account"]["max_open"]
+    out = ["With the live rules and your settings: "
+           + "; ".join(f"{name}, {_pp(pl(p, 1.0, 'avg_invested'), False)} of the account invested on average "
+                       f"({pl(p, 1.0, 'avg_positions')} of {mo} positions), growing {yr(pl(p, 1.0))} a year, worst drawdown "
+                       f"{_pp(pl(p, 1.0, 'max_dd'))}" for name, p in (("2008-2021", a), ("2022-now", b))) + ".",
+           f"Orders per free slot (2008-2021 / 2022-now, growth a year): one {yr(pl(a, 1.0))} / {yr(pl(b, 1.0))}; two, cancelling "
+           f"what is still working once the slots are full, {yr(pl(a, 2.0))} / {yr(pl(b, 2.0))}; an order on every setup (the weekly "
+           f"simulation's own assumption) {yr(pl(a, 'every setup'))} / {yr(pl(b, 'every setup'))}."]
     for n in sorted({r["per_weekday"] for r in (a.get("pace") or []) + (b.get("pace") or [])} - {1}):
         ra, rb = _row(a.get("pace"), "per_weekday", n), _row(b.get("pace"), "per_weekday", n)
         if ra and rb:
-            out.append(f"Top-up pace: filling up to {n} setups a weekday instead of one grew the tested account {yr(ra.get('cagr'))} "
-                       f"in 2008-2021 and {yr(rb.get('cagr'))} in 2022-now, with a worst drawdown of {_pp(ra.get('max_dd'))} and "
-                       f"{_pp(rb.get('max_dd'))} and {_pp(ra.get('win_rate'), False)} / {_pp(rb.get('win_rate'), False)} of its trades won.")
+            out.append(f"Top-up pace: up to {n} setups a weekday instead of one (2008-2021 / 2022-now): {yr(ra.get('cagr'))} / "
+                       f"{yr(rb.get('cagr'))} a year, worst drawdown {_pp(ra.get('max_dd'))} / {_pp(rb.get('max_dd'))}, "
+                       f"{_pp(ra.get('win_rate'), False)} / {_pp(rb.get('win_rate'), False)} of trades won.")
     ya, yb = _row(a.get("settings"), "yours", True), _row(b.get("settings"), "yours", True)
     for g in b.get("settings") or []:
         if g.get("yours"):
@@ -561,9 +603,9 @@ def reading(chk: dict) -> list:
         if not ga:
             continue
         both = (g.get("cagr") or -9) > (yb.get("cagr") or -9) and (ga.get("cagr") or -9) > (ya.get("cagr") or -9)
-        out.append(f"Settings: {g['max_open']} positions at up to {g['max_position_pct']:g}% each, risk {g['risk_pct']:g}%: "
-                   f"{yr(ga.get('cagr'))} (worst drawdown {_pp(ga.get('max_dd'))}) in 2008-2021 and {yr(g.get('cagr'))} "
-                   f"({_pp(g.get('max_dd'))}) in 2022-now; "
+        out.append(f"Settings: {g['max_open']} positions at up to {g['max_position_pct']:g}% each, risk {g['risk_pct']:g}% "
+                   f"(2008-2021 / 2022-now): {yr(ga.get('cagr'))} / {yr(g.get('cagr'))} a year, worst drawdown "
+                   f"{_pp(ga.get('max_dd'))} / {_pp(g.get('max_dd'))}; "
                    + ("faster than yours in both periods." if both else "not faster than yours in both periods."))
     return out
 
@@ -635,10 +677,17 @@ def room_brief(chk: dict | None, live: dict | None) -> dict:
 
 
 # ----------------------------------------------------------------------------- what the daily review flags
-def flags(acct_summary: dict | None, idle: dict | None, port: dict | None, growth_check: dict | None) -> list:
+def flags(acct_summary: dict | None, idle: dict | None, port: dict | None, growth_check: dict | None,
+          sizing: dict | None = None) -> list:
     """Weak spots and unused opportunities in the account's growth, each {key, title, measure, kind}."""
     out = []
     s, i, p = acct_summary or {}, idle or {}, port or {}
+    z = sizing or {}
+    if (z.get("n") or 0) >= ROUNDING_MIN and (z.get("avg_size_vs_settings") or 1) <= ROUNDING_GAP:
+        out.append({"key": "share_rounding", "kind": "opportunity", "title": "Whole shares make positions smaller than the settings ask for",
+                    "measure": f"{100 * (1 - z['avg_size_vs_settings']):.0f}% smaller on average over {z['n']} alerts "
+                               f"({_pp(z.get('quarter_smaller_or_more'), False)} a quarter smaller or more); sizes are rounded down to "
+                               "whole shares, and how far a size may round up is the owner's risk setting"})
     if (s.get("sessions") or 0) >= BEHIND_SESSIONS and s.get("ahead") is not None and s["ahead"] <= -BEHIND_BY:
         inv = (s.get("invested") or {}).get("avg")
         out.append({"key": "behind_market", "kind": "weak spot", "title": "The account trails SPY over the same days",

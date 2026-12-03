@@ -35,7 +35,7 @@ USER_FIELDS = {"status", "actual_price", "actual_shares", "done_at", "user_note"
 # fields a later scan may refresh on an alert that already exists (sent as an overlay in the scan
 # document, because existing documents are never overwritten); user fields are never touched
 SCAN_OWNED = ("rank", "score", "win_pct", "model_win_pct", "grade", "news_check", "news_note", "capacity_note",
-              "also_qualified", "topup_note", "shares", "fractional", "total_cost", "risk_usd", "pct_of_capital",
+              "also_qualified", "topup_note", "shares", "shares_wanted", "fractional", "total_cost", "risk_usd", "pct_of_capital",
               "size_note", "exp_return_pct", "hold_note", "price_now")
 # the trade plan itself: refreshed on alerts nobody has acted on yet (a later scan on final prices can move
 # the limit, stop or target by a few cents); the dashboard keeps the original plan once an order is placed
@@ -428,8 +428,8 @@ def build_entries(ind, P, plans, state, earnings, universe, session_day, mode, p
             "dyn_exit": cd["plan"]["dyn_exit"],
             "exit_signal": exit_signal_text(cd["name"], cd["sp"], cd["plan"]["dyn_exit"], cd["target"],
                                             cd["stop"], hold, e_next),
-            "shares": size["shares"], "fractional": size["fractional"], "total_cost": size["total_cost"],
-            "risk_usd": size["risk_usd"], "pct_of_capital": size["pct_of_capital"],
+            "shares": size["shares"], "shares_wanted": size.get("shares_wanted"), "fractional": size["fractional"],
+            "total_cost": size["total_cost"], "risk_usd": size["risk_usd"], "pct_of_capital": size["pct_of_capital"],
             "size_note": size["note"], "earnings_next": e_next,
             "last_close": _r(cd["close"]), "atr": _r(cd["atr"]),
             "signal_date": str(asof), "news_check": "pending", "news_note": None,
