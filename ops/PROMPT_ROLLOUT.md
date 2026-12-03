@@ -77,5 +77,5 @@ spot in journal.json "weak_spots" that needs it, act, record it with engine.weak
 day's idea is built to fix one), a "Weak spots" part in the Journal entry and the final message. Only these two
 prompts changed, from the chat with the exact text of ops/generated. The weekly recalibration needed no prompt
 change: its engine now writes grading.selection_check by itself.
-- [ ] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
-- [ ] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (5:29 PM)
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (5:52 PM)
