@@ -76,6 +76,43 @@ NEWS_RULES = 2
 _FROM = re.compile(r"\s*\(from the [^()]* news check\)")
 
 
+
+# Dec 3, 2026 (the owner: "please fix this and make sure it never happens again"): the 5:23 AM pre-market check sent
+# two things as a scan problem that the run had already handled with nothing lost: the data branch was re-cloned and
+# had today's prices, and one news page was refused and the same story read from another site. A run problem is
+# something that cost the scan a result. These two kinds are recorded as notes instead, and only when the engine's
+# own measurements agree: the price data is current, and no ticker's news ended unverified.
+_PAGE_FAIL = re.compile(r"rate.?limit|refus|paywall|block|forbidden|\b40[13]\b|\b429\b|timed? ?out|could ?n.t (?:be )?(?:open|fetch|load)", re.I)
+_OTHER_SRC = re.compile(r"instead|another (?:source|site|page)|other source|elsewhere|same story", re.I)
+_NEWS_WORD = re.compile(r"news|page|article|headline|story|site", re.I)
+_UNVERIFIED = re.compile(r"unverified|not verified|no dated", re.I)
+_RECLONE = re.compile(r"re-?clon|cloned (?:it )?again|fetched (?:it )?again", re.I)
+_FRESH = re.compile(r"fresh|today.s|current", re.I)
+
+
+def handled_note(text: str, scan: dict, verdicts: dict | None = None) -> bool:
+    data_ok = (scan.get("data") or {}).get("status") in (None, "ok")
+    unverified = [k for k, v in (verdicts or {}).items() if v and v[0] == "unverified"] or (scan.get("news_unverified") or [])
+    # one sentence can carry both (the Dec 3 one did): each part it mentions must be a handled one
+    parts = [s for s in re.split(r"(?<=[.])\s+", text) if s.strip()]
+    kinds = set()
+    for s in parts:
+        if _RECLONE.search(s) or re.search(r"data branch|pre-?market prices|premarket_asof|intraday_asof", s, re.I):
+            kinds.add("data")
+        elif _PAGE_FAIL.search(s) and _NEWS_WORD.search(s):
+            kinds.add("page")
+        elif re.search(r"scan still finished|results are complete|tell claude", s, re.I):
+            continue
+        else:
+            kinds.add("other")
+    if not kinds or "other" in kinds:
+        return False
+    if "data" in kinds and not (_RECLONE.search(text) and _FRESH.search(text) and data_ok):
+        return False
+    if "page" in kinds and not (_OTHER_SRC.search(text) and not _UNVERIFIED.search(text) and not unverified):
+        return False
+    return True
+
 def prior_verdicts(state: dict | None, session_day) -> dict:
     """Caution / avoid verdicts that earlier scans for the same session already gave (newest first)."""
     out = {}
@@ -373,7 +410,15 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
     # made to the code, results that had to be resent): shown first in the email, the headline and the dashboard
     for t in issues or []:
         t = " ".join(str(t).split())[:400]
-        if t and t not in scan.setdefault("run_issues", []):
+        if not t:
+            continue
+        if handled_note(t, scan, verdicts):
+            # a retry that worked: kept on the record and in the email as a note, not raised as a problem
+            if t not in scan.setdefault("run_notes", []):
+                scan["run_notes"].append(t)
+                scan["notes"] = list(scan.get("notes") or []) + [f"Handled during the run: {t}"]
+            continue
+        if t not in scan.setdefault("run_issues", []):
             scan["run_issues"].append(t)
     # Dec 1, 2026: an open position whose news could not be verified is a failed step, never a quiet line in the
     # email: it is a run problem (red banner, headline, phone alert) until a check reads its news. Recomputed on every

@@ -12,6 +12,12 @@ on:
     - cron: "4,19,34,49 11-23 * * 1-5"   # ~3-4 AM to 3-4 PM Pacific, weekdays (both DST regimes)
     - cron: "17 13 * * 6"                # Saturday history rebuild for the weekly recalibration (+ keepalive)
     - cron: "41 1 * * 2-6"               # late-evening safety pass (catches a missed post-close run)
+    # Night watch (Dec 3, 2026): GitHub started the morning's first run about two hours late (5:18 AM PT for runs
+    # asked for from 3:04 AM), after the 5:17 AM pre-market check had read yesterday's prices. A run now stays
+    # alive through the night (pipeline/keeper_window.py "wait"); these start one the evening before every trading
+    # day in case the chain was broken, Sundays included.
+    - cron: "9,39 0-10 * * 1-5"          # 4 PM to 2 AM Pacific, Sunday to Thursday evenings
+    - cron: "9,39 17-23 * * 0"           # Sunday from 9 AM Pacific
   workflow_dispatch:
     inputs:
       mode:

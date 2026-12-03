@@ -1,6 +1,6 @@
 """Is the market-data refresh loop on right now?
 
-    python pipeline/keeper_window.py            # exit 0 = keep refreshing, 1 = stop
+    python pipeline/keeper_window.py            # exit 0 = keep refreshing, 2 = stay alive asleep, 1 = stop
 
 GitHub runs scheduled workflows about once an hour, however often they are asked for (Nov 13, 2026: one run an
 hour all day at 15-minute spacing), so prices on the data branch could be an hour old when a scan ran. The
@@ -43,8 +43,37 @@ def keep_running(now_et: dt.datetime) -> bool:
     return bool(w and w[0] <= now_et < w[1])
 
 
+WATCH_HOURS = 18   # stay alive (asleep, fetching nothing) when the next refresh window starts within this many hours
+
+
+def next_start(now_et: dt.datetime) -> dt.datetime | None:
+    """When the next refresh window opens (today's, if it has not opened yet), looking up to 10 days ahead."""
+    for k in range(0, 11):
+        d = now_et.date() + dt.timedelta(days=k)
+        w = window(dt.datetime.combine(d, dt.time(12, 0), ET))
+        if w and w[0] > now_et:
+            return w[0]
+    return None
+
+
+def state(now_et: dt.datetime) -> str:
+    """"on": refresh every 10 minutes. "wait": between windows with the next one near: stay alive and sleep, so the
+    morning never depends on GitHub's schedule. "off": stop (a weekend or holiday gap; the schedule restarts it).
+
+    Dec 3, 2026: the 5:17 AM PT pre-market check found yesterday's pre-market prices. GitHub had started none of
+    the scheduled runs asked for from 3:04 AM PT; the first one began at 5:18 AM (5:04 and 5:10 the two days
+    before). A run that is already alive at 3:30 AM PT cannot be late, so the loop no longer stops after the
+    close: it sleeps through the night, handing over to a new run before GitHub's 6-hour limit as it does by day."""
+    if keep_running(now_et):
+        return "on"
+    nx = next_start(now_et)
+    if nx is not None and nx - now_et <= dt.timedelta(hours=WATCH_HOURS):
+        return "wait"
+    return "off"
+
+
 if __name__ == "__main__":
     now = dt.datetime.now(ET)
-    on = keep_running(now) or os.environ.get("KEEPER_FORCE") == "1"   # KEEPER_FORCE: the hand-over test only
-    print(f"{now:%Y-%m-%d %H:%M} ET: refresh loop {'on' if on else 'off'}")
-    sys.exit(0 if on else 1)
+    st = "on" if os.environ.get("KEEPER_FORCE") == "1" else state(now)   # KEEPER_FORCE: the hand-over test only
+    print(f"{now:%Y-%m-%d %H:%M} ET: refresh loop {st}")
+    sys.exit({"on": 0, "off": 1, "wait": 2}[st])   # exit 0 = refresh, 2 = stay alive and sleep, 1 = stop

@@ -1881,7 +1881,11 @@ NEWS_HOW = ("Check every item in order. Run its queries in order and stop at the
             "the date of the newest dated item you read: TICKER=clean@YYYY-MM-DD:<headline>. An item with \"deep\": true "
             "is something you hold or are about to buy: if its first queries find nothing dated, run every one of its "
             "queries (WebSearch mode \"extended\") before giving up. Nothing dated about the company after all of an "
-            "item's queries = TICKER=unverified:<what you found>, never clean.")
+            "item's queries = TICKER=unverified:<what you found>, never clean. A page or site that is refused, "
+            "rate-limited, paywalled or slow is not a run problem when the same story, or a newer dated item, was read "
+            "from another source: use the other source and do not add it to ISSUES (Dec 3, 2026: one refused "
+            "Investing.com page, read on Seeking Alpha instead, was sent to the owner as a scan problem). ISSUES is "
+            "for a ticker that ends unverified, or a search tool that is missing.")
 NEWS_GAP = 0.03          # a pre-market move this big on a position or an order means news: find it first
 _NAME_DROP = re.compile(r"\b(inc|incorporated|corp|corporation|co|company|ltd|limited|plc|holdings?|group|n\.?v|s\.?a|"
                         r"class [a-c]|common stock|ordinary shares|depositary shares|ads|adr)\b\.?", re.IGNORECASE)
