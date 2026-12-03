@@ -103,6 +103,9 @@ nearing 45% of its size. A warning is a run problem.
   documents, their vault copies, the weekly principles, the weekly backups), with no end date (Dec 1, 2026).
 - A failure is never left as it is: find the cause, fix it the same day with a test, record it (lesson, Journal,
   this doc) and mark it fixed on its run's document as a list; never a "can't do" answer.
+- A weak spot the reviews keep flagging is the desk's job, not the owner's: study it on the live record and the
+  backtest the same day, fix what the evidence supports, and report what was found and done, never a suggestion
+  for the owner to look into it (Dec 2, 2026).
 - Every alert and position shows its size as a % of the portfolio. On crowded A+ days the best come first with an
   execution order and the rest are optional; optional setups are not kept past a full day after their day.
 - Alerts carry every detail in the email itself; the desk never needs the owner's personal email account and never
