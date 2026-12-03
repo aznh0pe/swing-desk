@@ -55,13 +55,15 @@ def test_a_weekly_backup_holds_the_memory_and_the_money_and_the_monthly_one_ever
     ids = {r["id"] for d in docs for r in AR.rows(d)}
     assert rep["due"] and not rep["monthly"] and [d["id"] for d in docs] == ["backup-2026-12-15-01"]
     assert ids == {"learning/lessons", "learning/principles", "learning/stats", "config/settings", "strategy/params",
-                   "trades/t_open", "trades/t_recent", "ledger/l_recent"}        # no backtest, no old money, no research
+                   "trades/t_open", "trades/t_recent", "ledger/l_recent",
+                   "history/backtest-2026-12-15"}        # the report's digest; no whole report, no old money, no research
     lessons = next(r for d in docs for r in AR.rows(d) if r["id"] == "learning/lessons")
     assert lessons["doc"]["items"][0]["lesson"] == "a lesson kept forever"        # whole
     month = dt.datetime(2027, 1, 4, 15, 30, tzinfo=cal.PT)
     docs, rep = BK.make(hk, st, month, set())
     ids = {r["id"] for d in docs for r in AR.rows(d)}
     assert rep["monthly"] and {"trades/t_old", "ledger/l_old", "research/R_A", "archive/research_index-01"} <= ids
+    assert "strategy/backtest" in ids and "history/backtest-2027-01-04" in ids   # once a month the report whole
     assert all(d["collections"] for d in docs) and all("_date" not in r for d in docs for r in AR.rows(d))
 
 
@@ -99,7 +101,7 @@ def test_housekeeping_sends_the_backup_to_the_current_vault_and_counts_it(tmp_pa
     _read(hk)
     HK.main(["--hk", str(hk), "--state", str(st), "--out", str(tmp_path / "o")])
     out = capsys.readouterr().out
-    assert "weekly backup of the desk's memory and money: 8 documents in 1 vault document(s)" in out
+    assert "weekly backup of the desk's memory and money: 9 documents in 1 vault document(s)" in out   # 8 documents and the report's digest
     chunks = json.loads((tmp_path / "o" / "writes.json").read_text())
     vault = [w for c in chunks for w in c if w.get("url")]
     assert [(w["collection"], w["doc_id"]) for w in vault] == [("archive", "backup-2026-12-16-01"), ("meta", "vault")]

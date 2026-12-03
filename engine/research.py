@@ -1070,7 +1070,7 @@ def evaluate_spec(spec: dict, ind: dict, P: dict, P_live: dict, split, now, by="
            "today": {k: v for k, v in tf.items() if k != "sentence"},
            **({"market_conditions": special["conditions"], "specialist": special} if special else
               ({"market_conditions": spec_conds} if spec_conds else {})),
-           "yearly": B.yearly(tr).reset_index().to_dict("records")[-20:],
+           "yearly": B.yearly(tr).reset_index().to_dict("records"),   # every year (Dec 3, 2026: it was cut to the last 20, which would have dropped 2008 from 2028 on)
            "grid_tried": len(res["tried"]), "runtime_s": round(time.time() - t0, 1)}
     return doc
 
@@ -1330,8 +1330,15 @@ def cmd_next(state_dir, out_dir, data_dir=None):
         from . import growth as GR
         from .portfolio import load_collection as _lc2
         pd_ = load_state(state_dir).get("params_doc") or {}
-        res["account_room"] = GR.room_brief(((pd_.get("params") or pd_).get("grading") or {}).get("growth_check"),
+        gr_ = (pd_.get("params") or pd_).get("grading") or {}
+        res["account_room"] = GR.room_brief(gr_.get("growth_check"),
                                             ((_lc2(state_dir, "learning").get("account") or {}).get("doc") or {}).get("summary"))
+        # Dec 3, 2026 (the owner: win rate is the higher priority): where the desk's win rate is lowest, from the
+        # weekly win-rate-first check, so the day's designs aim at the days that pull it down
+        from .calibrate import priority_brief
+        wf = priority_brief(gr_.get("priority_check"))
+        if wf:
+            res["account_room"]["win_rate_first"] = wf
     except Exception as ex:  # noqa: BLE001
         res["account_room"] = {"error": repr(ex)[:200]}
     (out / "next.json").write_text(json.dumps(res, indent=1))

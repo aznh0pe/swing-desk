@@ -350,6 +350,7 @@ def research_gate_ok(G, G0, rules=None):
 
 TOPUP_WIN_FLOOR = 0.68   # a top-up rule must have won at least this often on 2022-now data...
 TOPUP_WIN_BAND = 0.08    # ...and within this of the best rule's win rate, to be chosen for its weekly coverage
+TOPUP_WIN_TIE = 0.005    # among rules that keep the week on pace, win rates this close are a tie (see _choose_topup_rule)
 TOPUP_MIN_AVG = 0.004    # their average trade must clear +0.4%
 TOPUP_MIN_PF = 1.25      # and their profit factor 1.25
 # Nov 14, 2026: a model that ranks setups better moves the best of them up into A+, and what is left for top-ups
@@ -444,10 +445,12 @@ def _topup_pwins(pw: float) -> list:
 
 
 def _choose_topup_rule(s: pd.DataFrame, sc: float, pw: float, min_week: int, min_trades: int = TOPUP_MIN_TRADES):
-    """The top-up bar that keeps the most weeks at the minimum, among rules whose replayed top-ups clear the
-    trade-count, average-trade and profit-factor floors, win at least TOPUP_WIN_FLOOR and stay within
-    TOPUP_WIN_BAND of the best rule's win rate. When no such rule keeps TOPUP_COVER_TARGET of weeks on pace, rules
-    that clear the softer floors (see TOPUP_SOFT_PF) compete too. None if no rule clears either set of floors.
+    """The top-up bar, among rules whose replayed top-ups clear the trade-count, average-trade and profit-factor
+    floors, win at least TOPUP_WIN_FLOOR and stay within TOPUP_WIN_BAND of the best rule's win rate: win rate first.
+    Of the rules that keep TOPUP_COVER_TARGET of weeks at the minimum, the one that wins most often (ties within
+    TOPUP_WIN_TIE go to the coverage, then the average trade); when none keeps the pace, the one that keeps the
+    most weeks. When no strict rule keeps the pace, rules that clear the softer floors (see TOPUP_SOFT_PF) compete
+    too. None if no rule clears either set of floors.
     Returns (win rate, weekly coverage, floor, win bar, stats, top-ups, weeks, soft)."""
     rules = []
     for floor in range(max(40, int(sc) - 30), int(sc), 2):
@@ -472,6 +475,18 @@ def _choose_topup_rule(s: pd.DataFrame, sc: float, pw: float, min_week: int, min
         # win at least TOPUP_WIN_FLOOR and stay within TOPUP_WIN_BAND of the best; the higher win rate breaks ties.
         top = max(c[0] for c in cands)
         near = [c for c in cands if c[0] >= max(TOPUP_WIN_FLOOR, top - TOPUP_WIN_BAND)] or [c for c in cands if c[0] >= top - 0.015]
+        # Dec 3, 2026 (the owner: "the A+ and A top-up swing strategies should optimize in driving high win rates along
+        # with high profits, but the win rate being the higher priority"): the coverage is a target, not the goal. Once a
+        # rule keeps TOPUP_COVER_TARGET of weeks at the minimum, more coverage is not worth a lower win rate: among the
+        # rules that keep the pace, the one that wins most often is chosen, and only win rates within TOPUP_WIN_TIE of
+        # it (about 500 top-ups cannot tell half a point apart) are settled by the coverage, then the average trade.
+        # Until that day a rule winning 8 points less could be chosen for one more point of coverage. When no rule
+        # keeps the pace, the Nov 14 rule above still decides. On the Nov 14 book both rules choose the same top-ups:
+        # no rule there wins more often in both periods (ops/studies/win_rate_first).
+        paced = [c for c in near if c[1] >= TOPUP_COVER_TARGET]
+        if paced:
+            best = max(c[0] for c in paced)
+            return max((c for c in paced if c[0] >= best - TOPUP_WIN_TIE), key=lambda c: (round(c[1], 2), c[4]["avg_ret"], c[0]))
         return max(near, key=lambda c: (round(c[1], 2), c[0]))
 
     strict = pick(TOPUP_MIN_AVG, TOPUP_MIN_PF)
@@ -563,10 +578,167 @@ COND_GATE_TRAIN_N = 100     # trades in 2008-2021 before a strategy's result in 
 COND_GATE_WIN, COND_GATE_PF = 0.62, 1.10
 
 
+# ----------------------------------------------------------------------------- win rate first, re-tested weekly
+PRIORITY_DRAWS = 4            # random orders of each day's A+ setups replayed through the account
+PRIORITY_ORDER_GAIN = 0.01    # another order must win this much more often through the account, in both periods
+PRIORITY_FLOORS = (65.0, 85.0)   # stricter top-up score floors replayed, to price a higher account win rate
+
+
+def priority_check(parts: dict, sc: float, pw: float, G: dict, min_week: int, acct: dict | None, calendar: pd.Series,
+                   split, on: bool = True, excl=()) -> dict:
+    """Win rate first, measured on both periods by every weekly recalibration (the owner, Dec 3, 2026: "the A+ and A
+    top-up swing strategies should optimize in driving high win rates along with high profits, but the win rate
+    being the higher priority"). That day the questions below were answered by hand on the Nov 14 book
+    (ops/studies/win_rate_first: no order and no top-up rule won more often in both periods), and the answers can
+    change with every recalibration, so the weekly run asks them again:
+      order   - does the order the account takes a day's A+ setups in (the score) win more often than taking the
+                highest win odds first, and than chance?
+      top-ups - how often the weekly top-ups win against the A+ setups, the kind of day they are sent on, and what
+                a stricter top-up floor would buy in account win rate and cost in growth and weekly pace.
+    parts: {"2008-2021": frame, "2022-now": frame}, one row per signal day and ticker. Measurement and a verdict:
+    the top-up rule is chosen by _choose_topup_rule; the scanner's order changes only in the engine."""
+    from . import growth as GR
+    acct = {"max_open": 5, "risk_pct": 1.25, "max_position_pct": 25.0, **{k: v for k, v in (acct or {}).items() if v is not None}}
+    split = pd.Timestamp(split)
+    floor, tpw = float(G.get("topup_floor") or 0), float(G.get("topup_pwin") or 0)
+    on = bool(on and G.get("topup_floor") is not None)
+    excl = sorted(excl or ())
+    keep = ("trades", "win_rate", "cagr", "max_dd")
+    out = {"bar": {"score": float(sc), "pwin": float(pw)}, "topup_rule": {"floor": floor, "pwin": tpw} if on else None,
+           "about": ("Win rate first, both periods. \"order\": every setup the desk sends replayed through the account "
+                     "with each day's A+ setups taken in the desk's order (the score), highest win odds first, and at "
+                     "random. \"topups\": the weekly top-ups against the A+ setups, the days they are sent on, and the "
+                     "account with a stricter top-up floor or none. In 2008-2021 the win model was fitted on the same "
+                     "trades, so compare rows inside a period."),
+           "periods": {}}
+
+    def st(f):
+        x = _trade_stats(f)
+        return {"n": x["trades"], "win": x["win_rate"], "avg": x["avg_ret"], "pf": x["profit_factor"]}
+    for name, s in parts.items():
+        if s is None or s.empty:
+            continue
+        cl = calendar[calendar.index < split] if name == "2008-2021" else calendar[calendar.index >= split]
+        kw = dict(max_open=int(acct["max_open"]), risk_pct=float(acct["risk_pct"]), max_pos_pct=float(acct["max_position_pct"]),
+                  place_mult=1.0, calendar=cl)
+        is_ap = (s["score"] >= sc) & (s["p"] >= pw)
+        ap = s[is_ap]
+
+        def desk(fl):
+            if not on or fl is None:
+                return ap, s.iloc[0:0], simulate_topups(s, sc, pw, float("inf"), 1.0, min_week)[1]
+            pk_, wk_ = simulate_topups(s, sc, pw, fl, tpw, min_week, excl)
+            return pd.concat([ap, pk_]), pk_, wk_
+
+        def run(frame, key=None):
+            f = frame
+            if key is not None:   # the A+ setups in another order; top-ups keep theirs, after the A+ setups
+                a = (f["score"] >= sc) & (f["p"] >= pw)
+                f = f.assign(score=np.where(a, 1000.0 + np.asarray(key(f), dtype=float), f["score"]))
+            r = GR.placement_replay(f, **kw)
+            return {k: r.get(k) for k in keep}
+        sent, pk, wk = desk(floor)
+        if sent.empty:
+            continue
+        cover = lambda w: round(float((w >= min_week).mean()), 3) if len(w) else 0.0
+        base = run(sent)
+        draws = [run(sent, lambda f, i=i: np.random.default_rng(1000 + i).random(len(f))) for i in range(PRIORITY_DRAWS)]
+        rnd = {k: round(float(np.mean([d[k] for d in draws if d.get(k) is not None] or [np.nan])), 4) for k in keep[1:]}
+        order = [{"order": "score", **base}, {"order": "win odds", **run(sent, lambda f: 100.0 * f["p"])},
+                 {"order": "random", "draws": PRIORITY_DRAWS, **rnd}]
+        rows = [{"floor": floor if on else None, "topups": int(len(pk)), "topup_win": st(pk)["win"], "weeks_at_min": cover(wk), **base}]
+        for fl in [f for f in PRIORITY_FLOORS if on and f > floor] + ([None] if on else []):
+            s2, p2, w2 = desk(fl)
+            rows.append({"floor": fl, "topups": int(len(p2)), "topup_win": st(p2)["win"], "weeks_at_min": cover(w2), **run(s2)})
+        tdays, adays = set(pk["signal_date"].unique()), set(ap["signal_date"].unique())
+        band = s[~is_ap & (s["score"] >= floor) & (s["p"] >= tpw) & ~s["strategy"].isin(excl)] if on else s.iloc[0:0]
+        if "entry_close" in band.columns:
+            band = band[~band["entry_close"].fillna(False).astype(bool)]
+        out["periods"][name] = {
+            "aplus": st(ap), "topups": {**st(pk), "weeks_at_min": cover(wk)}, "order": order, "stricter_topups": rows,
+            "days": {"topup_days": len(tdays), "also_aplus_days": len(tdays & adays),
+                     "candidates_on_topup_days": st(band[band["signal_date"].isin(tdays)]),
+                     "candidates_on_other_days": st(band[~band["signal_date"].isin(tdays)])}}
+    out["verdicts"] = {"order": order_verdict(out)}
+    out["reading"] = priority_reading(out)
+    return out
+
+
+def _two(chk: dict, fn, pct=True):
+    """'a / b' for the two periods."""
+    vals = [fn((chk.get("periods") or {}).get(n) or {}) for n in ("2008-2021", "2022-now")]
+    if any(v is None for v in vals):
+        return None
+    return " / ".join(f"{100 * v:.1f}%" if pct else f"{v:,}" for v in vals)
+
+
+def order_verdict(chk: dict) -> dict:
+    """ "win odds" only when taking the highest win odds first won PRIORITY_ORDER_GAIN more often through the account
+    in both periods and grew it at least as fast in both; else the desk's order ("score") stays. Also whether the
+    desk's order beat a random one on the unseen period."""
+    per = chk.get("periods") or {}
+    row = lambda n, o: next((r for r in (per.get(n) or {}).get("order") or [] if r.get("order") == o), {})
+    names = [n for n in ("2008-2021", "2022-now") if per.get(n)]
+    better = bool(len(names) == 2 and all(
+        (row(n, "win odds").get("win_rate") or 0) >= (row(n, "score").get("win_rate") or 1) + PRIORITY_ORDER_GAIN
+        and (row(n, "win odds").get("cagr") or -1) >= (row(n, "score").get("cagr") or 0) for n in names))
+    a, r = row("2022-now", "score"), row("2022-now", "random")
+    chance = None if not a or not r or r.get("win_rate") is None else bool(
+        (a.get("win_rate") or 0) >= r["win_rate"] and (a.get("cagr") or 0) >= (r.get("cagr") or 0))
+    return {"order": "win odds" if better else "score", "beats_chance_unseen": chance}
+
+
+def priority_reading(chk: dict) -> list:
+    """The check in plain sentences (the daily review and the dashboard read these)."""
+    per, out = chk.get("periods") or {}, []
+    if not all(per.get(n) for n in ("2008-2021", "2022-now")):
+        return out
+    o = lambda name, k: (lambda p: next((r.get(k) for r in p.get("order") or [] if r.get("order") == name), None))
+    v = (chk.get("verdicts") or {}).get("order") or order_verdict(chk)
+    if _two(chk, o("score", "win_rate")):
+        tail = ("Taking the highest win odds first won a point or more more often in both periods and grew the account at "
+                "least as fast: the order has to change in the engine. Tell Claude in the Swing Desk chat."
+                if v.get("order") == "win odds" else "No other order wins more often in both periods, so the order stays.")
+        out.append(f"Win rate first, the order of a day's A+ setups (2008-2021 / 2022-now): the desk's order won "
+                   f"{_two(chk, o('score', 'win_rate'))} of the account's trades and grew it {_two(chk, o('score', 'cagr'))} a year; "
+                   f"the highest win odds first {_two(chk, o('win odds', 'win_rate'))} and {_two(chk, o('win odds', 'cagr'))}; a random "
+                   f"order {_two(chk, o('random', 'win_rate'))} and {_two(chk, o('random', 'cagr'))}. {tail}")
+    tw = _two(chk, lambda p: (p.get("topups") or {}).get("win"))
+    if tw:
+        s = (f"Weekly top-ups (2008-2021 / 2022-now): they won {tw} against {_two(chk, lambda p: (p.get('aplus') or {}).get('win'))} "
+             f"for A+ setups, and are sent on quiet days: {_two(chk, lambda p: (p.get('days') or {}).get('also_aplus_days'), False)} of their "
+             f"{_two(chk, lambda p: (p.get('days') or {}).get('topup_days'), False)} days also had an A+ setup, and every candidate on "
+             f"those days won {_two(chk, lambda p: ((p.get('days') or {}).get('candidates_on_topup_days') or {}).get('win'))}.")
+        last = lambda k: (lambda p: next((r.get(k) for r in reversed(p.get("stricter_topups") or []) if r.get("floor") is not None), None))
+        first = lambda k: (lambda p: ((p.get("stricter_topups") or [{}])[0]).get(k))
+        fl = {((per[n].get("stricter_topups") or [{}])[0]).get("floor") for n in per}
+        hi = {next((r.get("floor") for r in reversed(per[n].get("stricter_topups") or []) if r.get("floor") is not None), None) for n in per}
+        if len(hi) == 1 and hi != fl and None not in hi and _two(chk, last("win_rate")):
+            s += (f" A top-up floor of {next(iter(hi)):.0f} would move the account's win rate from {_two(chk, first('win_rate'))} to "
+                  f"{_two(chk, last('win_rate'))} and its growth from {_two(chk, first('cagr'))} to {_two(chk, last('cagr'))} a year, with "
+                  f"the weekly minimum reached in {_two(chk, last('weeks_at_min'))} of weeks instead of {_two(chk, first('weeks_at_min'))}.")
+        out.append(s)
+    return out
+
+
+def priority_brief(chk: dict | None) -> str | None:
+    """One sentence for the research step: where the desk's win rate is lowest, so the day's designs aim there."""
+    if not chk or not chk.get("periods"):
+        return None
+    tw, aw = _two(chk, lambda p: (p.get("topups") or {}).get("win")), _two(chk, lambda p: (p.get("aplus") or {}).get("win"))
+    if not tw or not aw:
+        return None
+    return (f"Win rate first: the desk's lowest win rate is on quiet days. The weekly top-ups won {tw} (2008-2021 / 2022-now) "
+            f"against {aw} for A+ setups, and no way of choosing among the same candidates wins more often in both periods "
+            "(re-tested every Saturday in grading.priority_check). A strategy whose own setups win 75% or more on days "
+            "with no A+ setup raises the desk's win rate the most: aim there first, win rate before profit.")
+
+
 def weekly_evidence(tr: pd.DataFrame, split, G: dict, min_week: int, acct: dict | None) -> dict:
     """The evidence the daily reviews read all week, for one setup's scored trades (both periods): the ranking and
-    fill check (selection_check) and the account check (growth_check: capital at work, orders per free slot, position
-    settings, top-up pace). Dec 3, 2026: it used to be worked out for the recalibrated setup only, inside
+    fill check (selection_check), the account check (growth_check: capital at work, orders per free slot, position
+    settings, top-up pace) and the win-rate-first check (priority_check: the order of a day's A+ setups, and the
+    weekly top-ups against the A+ setups). Dec 3, 2026: it used to be worked out for the recalibrated setup only, inside
     calibrate_grades, so it was dropped on every Saturday the live setup was kept (Nov 21 and Nov 28 both)."""
     out = {}
     sc, pw = float(G["aplus_score"]), float(G["aplus_pwin"])
@@ -594,6 +766,18 @@ def weekly_evidence(tr: pd.DataFrame, split, G: dict, min_week: int, acct: dict 
         out["growth_check"]["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     except Exception as ex:  # noqa: BLE001
         out["growth_check"] = {"error": repr(ex)[:200]}
+    try:  # Dec 3, 2026: win rate first, asked again every week (see priority_check)
+        from . import growth as GR
+        sp = pd.Timestamp(split)
+        parts = {"2008-2021": _one_per_ticker(tr[tr["signal_date"] < sp]), "2022-now": _one_per_ticker(tr[tr["signal_date"] >= sp])}
+        on = G.get("topup_ok", True) and G.get("topup_floor") is not None and not G.get("topups_off")
+        excl = sorted(set((G.get("topup_excluded") or {}).keys()) | set((G.get("topup_excluded_live") or {}).keys()))
+        out["priority_check"] = priority_check(parts, sc, pw, G, min_week, acct, GR._calendar(tr), split, on, excl)
+        out["priority_check"]["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    except Exception as ex:  # noqa: BLE001
+        out["priority_check"] = {"error": repr(ex)[:200]}
+    # when this week's evidence was worked out: the vault backup after it keeps every week's copy (engine/backup.py)
+    out["evidence_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     return out
 
 
@@ -1195,12 +1379,22 @@ def run_backtest(data_dir, out_dir, split="2022-01-01", strategies=None, log=pri
     try:  # the week's evidence for the daily reviews, for the setup that is live after this run (kept or adopted)
         ev_t = final_t if final_t is not None else (allp if not allp.empty else None)
         if not strategies and ev_t is not None and {"score", "p"} <= set(ev_t.columns) and (P.get("grading") or {}).get("aplus_score"):
+            was_order = ((((P["grading"].get("priority_check") or (oldP.get("grading") or {}).get("priority_check") or {})
+                           .get("verdicts") or {}).get("order") or {}).get("order")) or "score"
             ev = weekly_evidence(ev_t, split, P["grading"], desk_min, acct)
             P["grading"].update(ev)
             if isinstance(report.get("grading"), dict) and report["grading"] is not P["grading"]:
                 report["grading"].update(ev)
             for line in (ev.get("growth_check") or {}).get("reading") or []:
                 log("growth check: " + line)
+            # Dec 3, 2026: win rate first. The order of a day's A+ setups lives in the engine; the week another order
+            # starts winning more often in both periods is said once, in the changes, so it is acted on in the chat.
+            pr = ev.get("priority_check") or {}
+            for line in pr.get("reading") or []:
+                log("win rate first: " + line)
+            now_order = ((pr.get("verdicts") or {}).get("order") or {}).get("order")
+            if now_order == "win odds" and was_order != "win odds":
+                changes.append(next((x for x in pr.get("reading") or [] if x.startswith("Win rate first, the order")), ""))
             # Dec 3, 2026: the form of the automatic risk step-down follows this week's both-period test
             mode = (((ev.get("growth_check") or {}).get("verdicts") or {}).get("step_down") or {}).get("mode")
             was = (P.get("risk") or {}).get("step_down_mode") or "either"
@@ -1962,17 +2156,27 @@ def live_replay(ind: dict, P_live: dict, split, min_week: int, acct: dict, retur
 
 def adoption_gate(live: dict, new: dict) -> tuple[bool, list]:
     """Does the recalibrated setup (new) do at least as well as the live one on the same signals? Win rates first
-    (A+, every setup sent, and 2024-now), then the weekly coverage, the growth and the drawdown (see ADOPT)."""
+    (A+, every setup sent, and 2024-now), then the weekly coverage (kept when the new setup still reaches the minimum
+    in TOPUP_COVER_TARGET of weeks), the growth and the drawdown (see ADOPT)."""
     q = ADOPT
 
     def row(key, label, a, b, slack):
         lv, nv = (live.get(a) or {}).get(b) if b else live.get(a), (new.get(a) or {}).get(b) if b else new.get(a)
         return {"key": key, "label": label, "live": lv, "new": nv,
                 "ok": bool(lv is None or (nv is not None and nv >= lv - slack))}
+
+    def weeks_row():
+        # Dec 3, 2026 (win rate first): the weekly minimum is a pace to keep, so a recalibrated setup that still reaches
+        # it in TOPUP_COVER_TARGET of weeks passes this line even when the live one reaches it in more. The win rates,
+        # the growth and the drawdown are each still checked against the live setup.
+        r = row("weeks", "weeks reaching the weekly minimum", "weeks_at_min", None, q["slack_weeks"])
+        if not r["ok"] and r["new"] is not None and r["new"] >= TOPUP_COVER_TARGET:
+            r.update(ok=True, note=f"still at the minimum in {100 * TOPUP_COVER_TARGET:.0f}%+ of weeks")
+        return r
     checks = [row("aplus_win", "A+ win rate", "aplus", "win_rate", q["slack_win"]),
               row("sent_win", "win rate of every setup sent", "sent", "win_rate", q["slack_win"]),
               row("late_win", "win rate of every setup sent, 2024-now", "sent_late", "win_rate", q["slack_win"]),
-              row("weeks", "weeks reaching the weekly minimum", "weeks_at_min", None, q["slack_weeks"]),
+              weeks_row(),
               row("growth", "simulated account growth a year", "account", "cagr", q["slack_growth"]),
               row("drawdown", "worst drawdown", "account", "max_dd", q["slack_dd"])]
     return all(c["ok"] for c in checks), checks

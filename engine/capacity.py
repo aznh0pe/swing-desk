@@ -54,11 +54,15 @@ RULES = {
     "learning": ("lessons head, principles, the learning record (last 12 months monthly, 5 folded years, compressed: "
                  "bounded by the number of strategies, never by time), portfolio, storage, one calibration log a year, and the "
                  "weak-spot tracker (open ones plus the last 100 closed, 12 notes each), the account day by day (this year and "
-                 "last, older years one line each) and the review log (45 days)"),
+                 "last, older years one line each) and the review log (45 days day by day, older days counted into "
+                 "their year). What these documents trim is not lost: every week's copy of each, whole, is in the vault "
+                 "(engine/backup.py)"),
     "lessons": "older lessons, kept; to the vault after 3 years (tripwire: TIERING_BY)",
     "docs": "the Journal and Operations entries not yet archived (engine/docs.py)",
     "runs": "3 days",
-    "strategy": "parameters and backtest report, split under 150 KB (engine/bigdoc.py)",
+    "strategy": ("parameters and backtest report, split under 150 KB (engine/bigdoc.py); both are rewritten every Saturday, and "
+                 "the vault keeps each week's parameters (with that week's test evidence) and a digest of each week's "
+                 "report, and the report whole once a month (engine/backup.py)"),
     "config": "settings, one document",
     "trades": "kept whole; yearly roll-up to the vault due by ROLLUP_BY",
     "ledger": "kept whole; yearly roll-up to the vault due by ROLLUP_BY",
@@ -78,8 +82,10 @@ SHARE = {"db_bytes": 0.5, "db_docs": 0.5, "knowledge": 0.5, "doc_bytes": 0.7, "e
 
 COMPRESS_BY = {"scans": 5.0, "alerts": 4.0, "journal": 4.0, "research": 3.0, "doctext": 3.0, "backup": 4.0}
 # assumed; the vault's own tally (meta/vault, kept by housekeeping) measures what is really stored
-BACKUP_WEEKLY = 500_000                    # raw bytes a week: learning documents, settings, parameters, recent trades
-BACKUP_MONTHLY_RESEARCH = 1_300_000        # raw bytes a month on top: the research ideas still in the log and the index
+BACKUP_WEEKLY = 560_000                    # raw bytes a week: learning documents, settings, parameters, recent trades, and
+#                                            (Dec 3, 2026) the digest of that week's backtest report
+BACKUP_MONTHLY_RESEARCH = 1_550_000        # raw bytes a month on top: the research ideas still in the log, the index, and
+#                                            (Dec 3, 2026) the backtest report whole
 
 
 def _frozen() -> dict:

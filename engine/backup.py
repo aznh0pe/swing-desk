@@ -11,6 +11,15 @@ settings, the parameters, the open trades and the trades and ledger entries of t
 each month every trade and ledger entry, the research log's ideas and the research index too. Like every vault document it is written once and never edited, so
 every week's copy stays. `restore` rebuilds the documents from any set of backups (the newest copy of each wins)
 as a writes file for the dashboard, or for a new one.
+
+Dec 3, 2026 (the owner: all the testing and performance results "properly and permanently stored ... nothing is
+memory/storage capped"): two things were still overwritten every Saturday with no copy kept. The weekly backtest
+report (strategy/backtest: every strategy's tested record, the adoption check, what changed) was left out because
+it can be rebuilt; now every backup carries a digest of it (history/backtest-<date>: the decisions and each
+strategy's headline record) and the first backup of each month the report whole. And a backup was due only by the
+calendar, so a holiday week could put ten days between two backups and skip one Saturday's parameters and
+evidence; now one is also due as soon as a weekly recalibration has run since the last backup, so every week's
+parameters (with that week's test evidence in grading) are in the vault before the next Saturday replaces them.
 """
 from __future__ import annotations
 
@@ -29,21 +38,77 @@ MONTHLY_DAYS = 7           # backups made in the first 7 days of a month carry e
 #                            research ideas and the research index; the others carry open trades and the trades and
 #                            ledger entries of the last RECENT_MONEY_DAYS (so each overlaps the one before)
 RECENT_MONEY_DAYS = 45
+HISTORY = "history"        # rows kept for the record only (the weekly report digests): restore saves them as files, never as writes
+DIGEST_PART = 6_000        # a part of the weekly report larger than this is left to the monthly whole copy
+DIGEST_SMALL = 2_500       # the same for the members of its grading and market-condition blocks
+DIGEST_STATS = ("trades", "win_rate", "avg_ret", "profit_factor")
 
 
 def _skip_strategy(did: str) -> bool:
     return did in SKIP_STRATEGY or did.startswith("backtest_detail")
 
 
-def due(hk_dir, today: dt.date) -> bool:
-    """No backup written in the last EVERY_DAYS days is in the vault read-back."""
+def _b(x) -> int:
+    return len(json.dumps(x, default=str, separators=(",", ":")).encode())
+
+
+def report_digest(doc: dict) -> dict:
+    """The weekly backtest report (merged) without its heavy tables: every small part whole (the adoption check, the
+    changes, the research gate, the model's validation, the account results), each strategy's headline record
+    (enabled, why, and trades / win rate / average trade / profit factor for 2008-2021, 2022-now and all), and the
+    small members of the grading and market-condition blocks. "left_out" names what only the monthly copy holds."""
+    out, left = {"digest_of": "strategy/backtest"}, []
+    for k, v in (doc or {}).items():
+        if k == "strategies" and isinstance(v, dict):
+            out[k] = {n: {**{a: sv.get(a) for a in ("enabled", "path", "family") if isinstance(sv, dict) and sv.get(a) is not None},
+                          **({"status_reason": str(sv["status_reason"])[:200]} if isinstance(sv, dict) and sv.get("status_reason") else {}),
+                          **{a: {b: sv[a].get(b) for b in DIGEST_STATS} for a in ("train", "test_oos", "all")
+                             if isinstance(sv, dict) and isinstance(sv.get(a), dict)}}
+                      for n, sv in v.items()}
+        elif k in ("grading", "conditions") and isinstance(v, dict):
+            out[k] = {a: b for a, b in v.items() if _b(b) <= DIGEST_SMALL}
+            left += [f"{k}.{a}" for a in v if a not in out[k]]
+        elif _b(v) <= DIGEST_PART:
+            out[k] = v
+        else:
+            left.append(k)
+    out["left_out"] = sorted(left)
+    return out
+
+
+def _stamp(s):
+    try:
+        t = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return t.astimezone(dt.timezone.utc).date().isoformat() if t.tzinfo else t.date().isoformat()
+    except Exception:
+        return None
+
+
+def evidence_day(state_dir) -> str | None:
+    """The day (UTC) of the newest weekly recalibration, from the stamp it leaves in the parameters' grading block."""
+    if not state_dir:
+        return None
+    try:
+        from . import bigdoc as BD
+        strat = PF.load_collection(state_dir, "strategy")
+        doc = BD.load(strat, "params")[0] or {}
+        g = (doc.get("params") or doc).get("grading") or {}
+        return _stamp(g.get("evidence_at") or (g.get("growth_check") or {}).get("updated"))
+    except Exception:
+        return None
+
+
+def due(hk_dir, today: dt.date, state_dir=None) -> bool:
+    """No backup written in the last EVERY_DAYS days is in the vault read-back, or (with state_dir) a weekly
+    recalibration has run since the newest one: its parameters and evidence are kept before the next one replaces
+    them, whatever a holiday does to the calendar."""
     from .housekeep import vault_dirs
     cut = (today - dt.timedelta(days=EVERY_DAYS)).isoformat()
-    for vd in vault_dirs(hk_dir):
-        for d, _ in AR.of_kind(vd, "backup").values():
-            if str(d.get("written") or "") > cut:
-                return False
-    return True
+    newest = max((str(d.get("written") or "") for vd in vault_dirs(hk_dir) for d, _ in AR.of_kind(vd, "backup").values()), default="")
+    if newest <= cut:
+        return True
+    ev = evidence_day(state_dir)
+    return bool(ev and newest[:10] <= ev < today.isoformat())
 
 
 def rows(state_dir, today: dt.date) -> list:
@@ -55,10 +120,22 @@ def rows(state_dir, today: dt.date) -> list:
     for coll in WEEKLY:
         for did, v in sorted(PF.load_collection(state_dir, coll).items()):
             add(coll, did, v["doc"])
-    for did, v in sorted(PF.load_collection(state_dir, "strategy").items()):
+    strat = PF.load_collection(state_dir, "strategy")
+    for did, v in sorted(strat.items()):
         if not _skip_strategy(did):
             add("strategy", did, v["doc"])
     monthly = today.day <= MONTHLY_DAYS
+    try:  # the weekly backtest report: its digest in every backup, the report whole once a month (see the module text)
+        from . import bigdoc as BD
+        full, head, _ = BD.load(strat, "backtest")
+        if full:
+            day = _stamp(full.get("generated")) or today.isoformat()
+            add(HISTORY, f"backtest-{day}", {**report_digest(full), "report_day": day})
+            if monthly:
+                for did in ["backtest"] + [d for d in ((head or {}).get("detail_docs") or []) if d in strat]:
+                    add("strategy", did, strat[did]["doc"])
+    except Exception:  # noqa: BLE001  (a report that cannot be read never stops the backup of everything else)
+        pass
     cut = (today - dt.timedelta(days=RECENT_MONEY_DAYS)).isoformat()
     for did, v in sorted(PF.load_collection(state_dir, "trades").items()):
         d = v["doc"]
@@ -83,7 +160,7 @@ def make(hk_dir, state_dir, now, taken: set) -> tuple[list, dict]:
     from .housekeep import vault_batch, vault_read
     today = now.date()
     rep = {"due": False, "documents": 0, "parts": 0, "monthly": today.day <= MONTHLY_DAYS}
-    if not state_dir or not vault_read(hk_dir) or not due(hk_dir, today):
+    if not state_dir or not vault_read(hk_dir) or not due(hk_dir, today, state_dir):
         return [], rep
     rs = rows(state_dir, today)
     rep["due"] = True
@@ -121,6 +198,8 @@ def restore(src, out, only=None) -> dict:
         p = out / "docs" / r["collection"] / f"{r['doc_id']}.json"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(r["doc"], default=str))
+        if r["collection"] == HISTORY:      # the record of past weeks: files to read, not documents the dashboard uses
+            continue
         writes.append({"op": "set", "collection": r["collection"], "doc_id": r["doc_id"], "file_path": str(p.resolve())})
     out.mkdir(parents=True, exist_ok=True)
     chunks = [writes[i:i + 25] for i in range(0, len(writes), 25)]

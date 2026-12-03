@@ -137,6 +137,26 @@ nearing 45% of its size. A warning is a run problem.
   met it says so as a run problem, the change is made from the Swing Desk chat, and the owner is told what was
   decided and why. The one input only the owner has is the drawdown he can live with; given one, the desk tests
   around it.
+- Win rate first (the owner, Dec 3, 2026, 2:45 PM: "the A+ and A top-up swing strategies should optimize in driving
+  high win rates along with high profits, but the win rate being the higher priority"). Every choice the desk makes
+  between setups, bars and strategies is decided on the win rate first and on profit second, and a change that
+  lifts profit while it lowers a win rate beyond the noise is not made. Tested that day on both periods
+  (ops/studies/win_rate_first; the numbers are re-measured every Saturday in grading.priority_check, "reading"):
+  no order of a day's A+ setups and no top-up rule won more often in both periods than the live ones, so they
+  stayed; the top-up rule is now the one that wins most often among the rules that keep the week on pace (it was
+  the one covering the most weeks); the weekly top-ups win less often than A+ setups because they are sent on quiet
+  days, and the daily research is told so ("account_room", "win_rate_first") so its designs aim at strategies that
+  win 75% or more on those days. Sending fewer top-ups raises the account's win rate only by its mix and costs
+  growth and the weekly pace: that trade is the owner's to make, with the numbers in grading.priority_check.
+- Nothing the desk learns is capped (the owner, Dec 3, 2026, 2:45 PM: all learnings, documentation, testing, data,
+  performance results, journal, research, what worked and what did not "properly and permanently stored ... nothing
+  is memory/storage capped"). The dashboard's documents keep what runs read every day and may trim it; the vault
+  keeps everything, whole and for good: every week a copy of each learning document, the settings, the parameters
+  with that week's test evidence, and a digest of that week's backtest report (the report whole once a month); the
+  journal, the scans, the alerts and the research results when they leave the dashboard; every lesson forever. A
+  new store is not finished until its permanent copy is named in engine/capacity.py RULES and a test proves it.
+  The chat's own studies go to ops/studies with their results. What did not work is recorded with its numbers, as
+  a lesson, exactly like what worked: the daily review reads both before it designs anything.
 - Every alert and position shows its size as a % of the portfolio. On crowded A+ days the best come first with an
   execution order and the rest are optional; optional setups are not kept past a full day after their day.
 - Alerts carry every detail in the email itself; the desk never needs the owner's personal email account and never

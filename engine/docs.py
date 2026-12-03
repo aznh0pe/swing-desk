@@ -53,7 +53,7 @@ DOCS = {
             "name": "Operations digest",
             "head": "# Swing Desk - Operations & Reliability\n\n"},
 }
-REVIEW_LOG_DAYS = 45         # days kept in learning/review_log (which reviews reached their last step)
+REVIEW_LOG_DAYS = 45         # days kept day by day in learning/review_log (which reviews reached their last step); older days are counted into their year
 REVIEW_TITLE = "daily learning review"
 _DATE = re.compile(r"(20\d\d)-(\d\d)-(\d\d)")
 _MDY = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2}),? (20\d\d)")
@@ -159,7 +159,24 @@ def review_mark(state_dir, entries: list, today: dt.date, now=None):
     days[today.isoformat()] = {"finished_at": (now or cal.now_pt()).isoformat(timespec="seconds"),
                                "research": "research" in low, "research_tests": int(m.group(1)) if m else None,
                                "weak_spots": "weak spot" in low, "lessons": "lesson" in low, "promotion": "promot" in low}
-    doc.update(id="review_log", days={k: days[k] for k in sorted(days)[-REVIEW_LOG_DAYS:]})
+    # Dec 3, 2026 (the owner: nothing memory or storage capped): a day that leaves the 45-day window is counted into
+    # its year (how many reviews finished, how many research tests, and the dates of any that finished without one of
+    # their parts), so the document keeps the whole history in a line a year; the day-by-day rows of every week are in
+    # the vault's weekly backups (engine/backup.py).
+    keep = sorted(days)[-REVIEW_LOG_DAYS:]
+    years = {k: dict(v) for k, v in (doc.get("years") or {}).items()}
+    for k in sorted(days):
+        if k in keep:
+            continue
+        y = years.setdefault(k[:4], {"finished": 0, "research_tests": 0, "first": k, "last": k, "incomplete": []})
+        y["finished"] = int(y.get("finished") or 0) + 1
+        y["research_tests"] = int(y.get("research_tests") or 0) + int(days[k].get("research_tests") or 0)
+        y["first"], y["last"] = min(y.get("first") or k, k), max(y.get("last") or k, k)
+        if not all(days[k].get(x) for x in ("research", "weak_spots", "lessons", "promotion")):
+            y["incomplete"] = sorted(set(y.get("incomplete") or []) | {k})
+    doc.update(id="review_log", days={k: days[k] for k in keep})
+    if years:
+        doc["years"] = years
     doc.setdefault("since", today.isoformat())
     return doc, cur.get("version"), bool(cur)
 

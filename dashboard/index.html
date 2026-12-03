@@ -1609,6 +1609,9 @@ function viewLab() {
       html += `<div class="banner warn"><b>Honesty check, year by year.</b> A+ results cluster in market selloffs and vary a lot by year: ${yrs}.${split} Expect bear-market stretches where A+ setups win closer to two in three and earn little.</div>`;
     }
   }
+  // Dec 3, 2026: win rate first, measured on both periods by every weekly recalibration (grading.priority_check)
+  const wrf = (G.priority_check?.reading || []).filter(Boolean);
+  if (wrf.length) html += `<div class="banner info"><b>Win rate first, tested on both periods every Saturday.</b> ${wrf.map((x) => esc(x)).join(" ")}</div>`;
   if (bt?.adoption && bt.adoption.adopted === false) {
     const pc = (v) => (v == null ? "–" : pct(100 * v));
     const rows = (bt.adoption.checks || []).map((c) => `${esc(c.label)}: ${pc(c.live)} live, ${pc(c.new)} recalibrated${c.ok ? "" : " ✗"}`).join("; ");

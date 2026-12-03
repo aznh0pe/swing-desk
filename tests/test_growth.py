@@ -224,7 +224,7 @@ def test_the_weekly_evidence_is_worked_out_for_the_setup_that_stays_live():
     tr["entry_close"] = False
     G = {"aplus_score": 50, "aplus_pwin": 0.76, "topup_ok": True, "topup_floor": 42, "topup_pwin": 0.5}
     ev = C.weekly_evidence(tr, "2022-01-01", G, 5, {"max_open": 2, "risk_pct": 2.0, "max_position_pct": 50.0})
-    assert set(ev) == {"selection_check", "growth_check"}
+    assert set(ev) == {"selection_check", "growth_check", "priority_check", "evidence_at"}
     assert ev["growth_check"]["setups"] == "A+ and weekly top-ups" and "updated" in ev["growth_check"]
     assert [r["per_weekday"] for r in ev["growth_check"]["periods"]["2022-now"]["pace"]] == [1, 2, 3]
     assert len(json.dumps(ev["growth_check"])) < 14_000                        # strategy/params has room for it
