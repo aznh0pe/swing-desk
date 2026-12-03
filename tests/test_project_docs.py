@@ -208,7 +208,8 @@ def test_an_unseeded_doc_is_never_replaced_by_one_days_entry(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert "SAVE PROJECT DOC" not in printed and "NOT SEEDED: docs/journal" in printed and "Add to ISSUES" in printed
     chunks = json.loads((tmp_path / "o" / "writes.json").read_text())
-    assert [(w["collection"], w["doc_id"], w.get("if_version")) for c in chunks for w in c] == [("docs", "journal", None)]
+    assert [(w["collection"], w["doc_id"], w.get("if_version")) for c in chunks for w in c] == [
+        ("docs", "journal", None), ("learning", "review_log", None)]   # Dec 3: the day's finished mark is the last write
 
 
 def test_a_new_runbook_re_renders_the_operations_doc_on_the_next_run(tmp_path, capsys, monkeypatch):

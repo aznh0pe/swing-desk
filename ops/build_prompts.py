@@ -224,9 +224,16 @@ BACKUPS = {
         "TARGET_ID": "trig_01V9Hsf7VTMtsod6AoHQnyiP", "TARGET": "learning", "TARGET_LABEL": "today's daily learning review", "DUE": "3:12 PM PT", "CHECK_COLLECTION": "journal",
         "CHECK_ORDER": "date", "CLOSED_RULE": WEEKDAY_CLOSED,
         "CHECK_RULE": ('It ran if one of those documents has date equal to today (YYYY-MM-DD) and an id that is the date alone or the date '
-                       'plus a time (such as 2026-11-16-1513). Ids ending in "-weekly", "-checks" or "-checks-" plus a number are other '
-                       'runs and do not count.'),
-        "OK_LINE": "today's daily review ran (journal <its id>).", "URGENCY": ""},
+                       'plus a time (such as 2026-11-16-1513), AND it finished: ArtifactData action "get" on the same url, collection '
+                       '"learning", doc_id "review_log", out_dir "/tmp/bk2", then `python3 -c "import json,glob; '
+                       '[print(sorted((d.get(\'data\') or d).get(\'days\', {}))[-3:]) for d in (json.load(open(f)) for f in '
+                       'glob.glob(\'/tmp/bk2/**/*.json\', recursive=True))]"` must list today\'s date (the review marks the day '
+                       'there in its last step). Ids ending in "-weekly", "-checks" or "-checks-" plus a number are other runs and do '
+                       'not count. A review with a journal document and no finished mark is still running or stopped part-way (its '
+                       'research, promotion check, lessons, weak-spot work and project docs come after the journal): it has not run. '
+                       'Step D tells the two apart, and step E then carries out the whole review again from step 1 (what the first '
+                       'attempt saved is replaced by version, not doubled).'),
+        "OK_LINE": "today's daily review ran and finished (journal <its id>).", "URGENCY": "", "WAIT_MIN": "45"},
     "backup_weekly": {
         "TARGET_ID": "trig_01QZiuM65EDHm187zYcSY7Kk", "TARGET": "weekly", "TARGET_LABEL": "this week's Saturday recalibration", "DUE": "Saturday 10:14 AM PT",
         "CHECK_COLLECTION": "journal", "CHECK_ORDER": "date",
@@ -270,12 +277,12 @@ def main():
     backup_t = (HERE / "backup_prompt.md").read_text()
     for name, vals in BACKUPS.items():
         target = (out / f"{vals['TARGET']}.md").read_text().strip()
-        txt = fill(backup_t, {k: v for k, v in vals.items() if k != "TARGET"})
+        txt = fill(backup_t, {"WAIT_MIN": "20", **{k: v for k, v in vals.items() if k != "TARGET"}})
         txt = fill(txt, {"HOLIDAYS": _holidays(), "ARTIFACT": a.artifact})
         (out / f"{name}.md").write_text(txt.replace("{TARGET_PROMPT}", target))
     for f in sorted(out.glob("*.md")):
         left = [s for s in ("{MODE", "{OWNER}", "{ARTIFACT}", "{NEWS_STEP}", "{PROGRESS_BLOCK}", "{SCAN_ARGS}", "{SETUP}", "{START_GUARD}",
-                            "{TARGET", "{DUE}", "{CHECK_", "{OK_LINE}", "{URGENCY}", "{CLOSED_RULE}", "{HOLIDAYS}", "{TARGET_ID}") if s in f.read_text()]
+                            "{TARGET", "{DUE}", "{CHECK_", "{OK_LINE}", "{URGENCY}", "{CLOSED_RULE}", "{HOLIDAYS}", "{TARGET_ID}", "{WAIT_MIN}") if s in f.read_text()]
         print(f.name, len(f.read_text()), "unfilled:" if left else "ok", *left)
 
 

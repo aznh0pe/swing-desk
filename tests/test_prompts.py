@@ -114,4 +114,4 @@ def test_the_daily_review_studies_and_records_every_weak_spot_it_finds(tmp_path)
         assert "g. Weak spots (every trading day" in t and "never a suggestion for me to look into" in t
         assert "python3 -m engine.weakspots act --doc $W/out/docs/learning/weakspots.json --key <key>" in t
         assert "one of the day's ideas is built to fix it (step g)" in t
-        assert "never on the live sample alone" in t and "the weak spots worked on today" in t
+        assert "never on the live sample alone" in t and "the weak spots and opportunities worked on today" in t

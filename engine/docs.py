@@ -53,6 +53,8 @@ DOCS = {
             "name": "Operations digest",
             "head": "# Swing Desk - Operations & Reliability\n\n"},
 }
+REVIEW_LOG_DAYS = 45         # days kept in learning/review_log (which reviews reached their last step)
+REVIEW_TITLE = "daily learning review"
 _DATE = re.compile(r"(20\d\d)-(\d\d)-(\d\d)")
 _MDY = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2}),? (20\d\d)")
 _MON = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
@@ -135,6 +137,53 @@ def vault_saved(vault_dir) -> set:
         if d.is_dir():
             out |= {r.get("id") for doc, _ in AR.of_kind(d, "doctext").values() for r in AR.rows(doc) if isinstance(r, dict)}
     return out
+
+
+# ----------------------------------------------------------------------------- did the review reach its last step?
+# Dec 3, 2026: the backup check called a daily review "ran" as soon as its journal document existed, and that is
+# written at step 5 of 8. A review that stopped after it lost the day's research, promotion check, lessons,
+# weak-spot work, housekeeping and project docs, and nothing noticed. This step is the review's last one, so it
+# marks the day finished in learning/review_log; the backup check re-runs a review that has a journal and no mark,
+# and the next day's review reports a missing mark as a run problem (calibrate.run_learning).
+def review_mark(state_dir, entries: list, today: dt.date, now=None):
+    """(learning/review_log with today marked finished, its version, whether it exists), or None when no entry
+    is a daily review's."""
+    text = "\n".join(e for e in entries if REVIEW_TITLE in e.split("\n", 1)[0].lower())
+    if not text:
+        return None
+    cur = (PF.load_collection(state_dir, "learning") if state_dir else {}).get("review_log") or {}
+    doc = dict(cur.get("doc") or {"id": "review_log", "since": today.isoformat()})
+    low = text.lower()
+    m = re.search(r"research\s*\((\d+)", low)
+    days = dict(doc.get("days") or {})
+    days[today.isoformat()] = {"finished_at": (now or cal.now_pt()).isoformat(timespec="seconds"),
+                               "research": "research" in low, "research_tests": int(m.group(1)) if m else None,
+                               "weak_spots": "weak spot" in low, "lessons": "lesson" in low, "promotion": "promot" in low}
+    doc.update(id="review_log", days={k: days[k] for k in sorted(days)[-REVIEW_LOG_DAYS:]})
+    doc.setdefault("since", today.isoformat())
+    return doc, cur.get("version"), bool(cur)
+
+
+def unfinished_review(log: dict | None, sessions: list, today: str) -> str | None:
+    """A sentence when the daily review of the session before `today` has no finished mark, or finished without
+    one of its parts. `sessions`: finished sessions, oldest first (ISO dates). None before the log exists."""
+    if not log or not log.get("since"):
+        return None
+    prev = [s for s in sessions if s < today]
+    if not prev or prev[-1] < str(log["since"]):
+        return None
+    last = prev[-1]
+    d = (log.get("days") or {}).get(last)
+    if d is None:
+        return (f"Review check: the daily review of {last} did not reach its last step, and its backup check did not "
+                "finish it either: that day's research, promotion check, lessons, weak-spot work or journal entry may "
+                "be missing. Tell Claude in the Swing Desk chat.")
+    gaps = [name for key, name in (("research", "the research results"), ("weak_spots", "the weak spots"),
+                                   ("lessons", "the lessons"), ("promotion", "the promotion check")) if not d.get(key)]
+    if gaps:
+        return (f"Review check: the daily review of {last} finished, but its journal entry has no word of "
+                f"{', '.join(gaps)}. Tell Claude in the Swing Desk chat.")
+    return None
 
 
 def _ver(version, coll, did):
@@ -290,6 +339,9 @@ def write_out(res: dict, out_dir, files_dir, render_all=False) -> list[str]:
             f = files / DOCS[name]["file"]
             f.write_text(res["render"][name])
             lines.append(f"SAVE PROJECT DOC: project_write path \"{DOCS[name]['path']}\" with local_path \"{f.resolve()}\"")
+    if res.get("review_log"):                    # the daily review's last write: today is marked finished
+        d, v, ex = res["review_log"]
+        put("learning", d, v, ex)
     (out / "writes.json").write_text(json.dumps(chunks, indent=1))
     if chunks:
         lines.insert(0, f"DATABASE WRITES: run `python3 -m engine.writes show {out / 'writes.json'}` and pass each chunk to "
@@ -350,6 +402,8 @@ def main(argv=None):
         if a.ops_entry:                          # both docs from one export, so neither write is pinned to a stale version
             new.setdefault("ops", []).extend(pathlib.Path(f).read_text() for f in a.ops_entry)
         res = update(a.state, new, today, vault_dir=a.vault)
+        if a.cmd == "daily":
+            res["review_log"] = review_mark(a.state, new.get("journal") or [], today or cal.now_pt().date())
         lines = write_out(res, a.out, a.files, render_all=(a.cmd == "render"))
     n = {k: len(AR.rows(d)) for k, (d, v, ch, ex) in res["docs"].items()}
     print(f"DOCS: journal {n.get('journal', 0)} entries kept in the database ({DOCS['journal']['days']} days shown), "

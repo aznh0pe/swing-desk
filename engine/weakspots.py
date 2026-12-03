@@ -108,6 +108,11 @@ def detect(picks: dict | None, port: dict | None, by_strategy: dict | None, grad
         if gap >= PIPELINE_DAYS:
             out.append({"key": "research_pipeline", "title": "No research idea has passed the promotion check lately",
                         "measure": f"last promotion {lp}, {gap} days ago, with up to five ideas tested every trading day"})
+    # Dec 3, 2026 (the owner: "identify any opportunities and optimizations that haven't been utilized"): the account's
+    # growth is tracked the same way, weak spots and unused opportunities alike (engine/growth.py flags)
+    for f_ in ex.get("growth_flags") or []:
+        if f_.get("key") and f_.get("title"):
+            out.append({"key": f_["key"], "title": f_["title"], "measure": f_.get("measure") or "", "kind": f_.get("kind") or "weak spot"})
     return out
 
 
@@ -131,6 +136,8 @@ def update(prev: dict | None, found: list, today) -> tuple[dict, dict]:
         if it.get("last_seen") != t:
             it["days_open"] = int(it.get("days_open") or 0) + 1
         it.update(title=f["title"], last_seen=t, measure=f["measure"], clear_days=0)
+        if f.get("kind"):
+            it["kind"] = f["kind"]
         hist = [h for h in it.get("history") or [] if h.get("date") != t]      # a second run on a day replaces its entry
         it["history"] = hist[-(HISTORY - 1):] + [{"date": t, "measure": f["measure"]}]
         if it.get("status") in ("monitoring", "fixed") and it.get("recheck") and str(it["recheck"]) <= t:
@@ -179,20 +186,24 @@ def summary(doc: dict, t: str) -> dict:
         ns = needs_study(it, t)
         last_f = (it.get("findings") or [{}])[-1].get("text")
         last_a = (it.get("actions") or [{}])[-1].get("text")
-        items.append({"key": it["key"], "title": it["title"], "first_seen": it.get("first_seen"),
+        items.append({"key": it["key"], "title": it["title"], "kind": it.get("kind") or "weak spot", "first_seen": it.get("first_seen"),
                       "days_open": it.get("days_open"), "status": it.get("status"), "measure": it.get("measure"),
                       "recheck": it.get("recheck"), "needs_study": ns, "finding": last_f, "action": last_a})
         sd_ = stale_days(it)
         if sd_ >= ESCALATE_DAYS:
             esc.append(f"Weak spot left {sd_} review days with nothing found or done: {it['title']} "
                        f"({it.get('measure')}); first seen {it.get('first_seen')}.")
-    line = None
-    if items:
-        line = "Weak spots the desk is working on: " + "; ".join(
-            f"{i['title']} ({i['measure']}; open {i['days_open']} review day(s), {i['status']}"
-            + (", to study today" if i["needs_study"] else (f", re-check {i['recheck']}" if i.get("recheck") else "")) + ")"
-            for i in items) + "."
-    return {"open": items, "escalations": esc, "line": line}
+    def one(i):
+        return (f"{i['title']} ({i['measure']}; open {i['days_open']} review day(s), {i['status']}"
+                + (", to study today" if i["needs_study"] else (f", re-check {i['recheck']}" if i.get("recheck") else "")) + ")")
+    weak = [i for i in items if i["kind"] != "opportunity"]
+    opp = [i for i in items if i["kind"] == "opportunity"]
+    parts = []
+    if weak:
+        parts.append("Weak spots the desk is working on: " + "; ".join(one(i) for i in weak) + ".")
+    if opp:
+        parts.append("Opportunities the desk is working on: " + "; ".join(one(i) for i in opp) + ".")
+    return {"open": items, "escalations": esc, "line": " ".join(parts) or None}
 
 
 def act(doc: dict, key: str, finding: str, action: str, status: str, recheck: str | None, now, by: str = "daily review") -> dict:

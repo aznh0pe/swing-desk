@@ -370,13 +370,14 @@ def _one_per_ticker(sig: pd.DataFrame) -> pd.DataFrame:
 
 
 def simulate_topups(s: pd.DataFrame, sc: float, pw: float, floor: float, tpw: float, min_week: int,
-                    excluded=()) -> tuple[pd.DataFrame, pd.Series]:
+                    excluded=(), per_day: int = 1) -> tuple[pd.DataFrame, pd.Series]:
     """Replays the scanner's weekly top-up rule day by day. Every A+ setup counts first; when the week is
     behind its pace (one more setup each weekday, up to min_week), the best-scored setups below the A+ bar
     with score >= floor and model win >= tpw are added (strategies in `excluded` never top up).
     s: one row per signal day and ticker (see _one_per_ticker). Returns (top-ups sent, setups per week).
     Works on row positions (Nov 14, 2026): the pandas version took 0.7 s a call and the bar choice calls it
-    hundreds of times; this one gives the same picks in the same order."""
+    hundreds of times; this one gives the same picks in the same order.
+    per_day: the pace, setups a weekday (the live rule is 1; the weekly growth check replays 2 and 3 as evidence)."""
     if not len(s):
         return s.iloc[0:0], pd.Series(dtype=float)
     score, p = s["score"].to_numpy(dtype=float), s["p"].to_numpy(dtype=float)
@@ -403,7 +404,7 @@ def simulate_topups(s: pd.DataFrame, sc: float, pw: float, floor: float, tpw: fl
         if wk != cur:
             cur, so_far = wk, 0
         na = int(n_ap[i])
-        need = max(0, min(min_week, int(wd[i]) + 1) - so_far - na)
+        need = max(0, min(min_week, int(wd[i]) + 1) * int(per_day) - so_far - na)
         k = min(need, int(ends[i] - starts[i])) if need else 0
         if k:
             picks.append(bpos[starts[i]:starts[i] + k])
@@ -560,6 +561,39 @@ def calibrate_topups(post: pd.DataFrame, sc: float, pw: float, min_week: int = 5
 # ----------------------------------------------------------------------------- market conditions
 COND_GATE_TRAIN_N = 100     # trades in 2008-2021 before a strategy's result in one condition can propose a pause
 COND_GATE_WIN, COND_GATE_PF = 0.62, 1.10
+
+
+def weekly_evidence(tr: pd.DataFrame, split, G: dict, min_week: int, acct: dict | None) -> dict:
+    """The evidence the daily reviews read all week, for one setup's scored trades (both periods): the ranking and
+    fill check (selection_check) and the account check (growth_check: capital at work, orders per free slot, position
+    settings, top-up pace). Dec 3, 2026: it used to be worked out for the recalibrated setup only, inside
+    calibrate_grades, so it was dropped on every Saturday the live setup was kept (Nov 21 and Nov 28 both)."""
+    out = {}
+    sc, pw = float(G["aplus_score"]), float(G["aplus_pwin"])
+    try:
+        from . import selection_study as SSY
+        out["selection_check"] = SSY.backtest_check(tr, split, sc, pw)
+    except Exception as ex:  # noqa: BLE001
+        out["selection_check"] = {"error": repr(ex)[:200]}
+    try:
+        from . import growth as GR
+        sp = pd.Timestamp(split)
+        parts = {"2008-2021": _one_per_ticker(tr[tr["signal_date"] < sp]), "2022-now": _one_per_ticker(tr[tr["signal_date"] >= sp])}
+        on = G.get("topup_ok", True) and G.get("topup_floor") is not None and not G.get("topups_off")
+        excl = sorted(set((G.get("topup_excluded") or {}).keys()) | set((G.get("topup_excluded_live") or {}).keys()))
+
+        def sent_at(s, per_day):
+            ap = s[(s["score"] >= sc) & (s["p"] >= pw)]
+            if not on:
+                return ap
+            pk, _ = simulate_topups(s, sc, pw, float(G["topup_floor"]), float(G.get("topup_pwin", 0)), min_week, excl, per_day)
+            return pd.concat([ap, pk])
+        out["growth_check"] = GR.weekly_check(tr, split, sc, pw, acct, {k: sent_at(v, 1) for k, v in parts.items()},
+                                              {n: {k: sent_at(v, n) for k, v in parts.items()} for n in (2, 3)} if on else None)
+        out["growth_check"]["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    except Exception as ex:  # noqa: BLE001
+        out["growth_check"] = {"error": repr(ex)[:200]}
+    return out
 
 
 def _with_conditions(df: pd.DataFrame) -> pd.DataFrame:
@@ -1114,15 +1148,17 @@ def run_backtest(data_dir, out_dir, split="2022-01-01", strategies=None, log=pri
     # with it on the same 2022-now signals keeps the win rates, the weekly coverage, the growth and the drawdown.
     # A dry run on Nov 12 would have cut the weeks reaching 5 setups from 78% to 32% and growth from 25% to 19% a
     # year, through steps that each looked fine on their own.
+    final_t = None
     if merge_state and not strategies and not allp.empty and (oldP.get("models") or {}).get("_pooled") \
             and (oldP.get("grading") or {}).get("aplus_score") and (P.get("models") or {}).get("_pooled"):
         try:
             P_old = S.params_with_defaults(copy.deepcopy(oldP))
-            champ = live_replay(ind, P_old, split, desk_min, acct)
+            champ, champ_t = live_replay(ind, P_old, split, desk_min, acct, return_trades=True)
             ch_src = pd.concat([allp, sa_trades], ignore_index=True) if len(sa_trades) else allp.copy()
             ch_t = mark_entry(_score_live(ch_src, P["models"]["_pooled"], P), P)
             chall = desk_replay(ch_t[ch_t["signal_date"] >= split], P["grading"], desk_min, acct)
             ok_a, checks_a = adoption_gate(champ, chall)
+            final_t = ch_t if ok_a else champ_t      # the scored trades of the setup that is live after this run
             keys_ = ("aplus", "topups", "sent", "sent_late", "weeks_at_min", "setups_per_week", "account")
             report["adoption"] = {"adopted": ok_a, "checks": checks_a, "live": {k: champ[k] for k in keys_},
                                   "recalibrated": {k: chall[k] for k in keys_}}
@@ -1155,6 +1191,17 @@ def run_backtest(data_dir, out_dir, split="2022-01-01", strategies=None, log=pri
             log(f"champion/challenger check failed: {ex!r}")
             report["adoption"] = {"adopted": True, "error": repr(ex)[:300]}
             changes.append(f"The live-vs-recalibrated replay could not run ({ex!r}"[:200] + "), so the recalibrated setup was adopted unchecked.")
+    try:  # the week's evidence for the daily reviews, for the setup that is live after this run (kept or adopted)
+        ev_t = final_t if final_t is not None else (allp if not allp.empty else None)
+        if not strategies and ev_t is not None and {"score", "p"} <= set(ev_t.columns) and (P.get("grading") or {}).get("aplus_score"):
+            ev = weekly_evidence(ev_t, split, P["grading"], desk_min, acct)
+            P["grading"].update(ev)
+            if isinstance(report.get("grading"), dict) and report["grading"] is not P["grading"]:
+                report["grading"].update(ev)
+            for line in (ev.get("growth_check") or {}).get("reading") or []:
+                log("growth check: " + line)
+    except Exception as ex:  # noqa: BLE001  measurement only: never stops the weekly run
+        log(f"weekly evidence failed: {ex!r}")
     report["changes"] = changes
     (out / "params.json").write_text(json.dumps(P, indent=1, default=str))
     (out / "backtest_report.json").write_text(json.dumps(report, indent=1, default=str))
@@ -1888,15 +1935,17 @@ def _variant_differs(variant, live: dict) -> bool:
     return any(live.get(k) != v for k, v in variant.items() if k not in ("enabled", "paused_reason"))
 
 
-def live_replay(ind: dict, P_live: dict, split, min_week: int, acct: dict) -> dict:
-    """The desk as it stands (live params, model and bars) replayed on 2022-now signals."""
+def live_replay(ind: dict, P_live: dict, split, min_week: int, acct: dict, return_trades: bool = False):
+    """The desk as it stands (live params, model and bars) replayed on 2022-now signals. return_trades: also the
+    scored trades of both periods, for the weekly evidence."""
     pm = P_live["models"]["_pooled"]
     plans = S.all_plans(ind, P_live)
     trs = [B.simulate(plans[n], ind, P_live, include_unfilled=True) for n, sp in P_live["strategies"].items()
            if sp.get("enabled", True) and n in plans]
     trs = [x for x in trs if not x.empty]
     t = mark_entry(_score_live(pd.concat(trs, ignore_index=True), pm, P_live), P_live)
-    return desk_replay(t[t["signal_date"] >= pd.Timestamp(split)], P_live["grading"], min_week, acct)
+    rep_ = desk_replay(t[t["signal_date"] >= pd.Timestamp(split)], P_live["grading"], min_week, acct)
+    return (rep_, t) if return_trades else rep_
 
 
 def adoption_gate(live: dict, new: dict) -> tuple[bool, list]:
@@ -2516,13 +2565,35 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     port["updated_at"] = now.isoformat(timespec="seconds")
     insights += [f"Portfolio: {x}" for x in port.get("lessons", [])]
     day = now.date().isoformat()
+    # Dec 3, 2026 (the owner: "keep growing the portfolio"): the account as a whole, every day. Its return against
+    # the same money in SPY, how much of it was at work, and the A+ setups that filled on paper while a slot stood
+    # empty (engine/growth.py). Measurement only: a failure here never costs a review.
+    acct_doc, acct_view, growth_flags = None, None, []
+    try:
+        from . import growth as GR
+        done_s = [d.date().isoformat() for d in w["close"].index]
+        acct_doc = GR.account(trades, ledger, state.get("settings") or {}, w["close"], w["close"].index[-1].date(),
+                              ((state.get("learning") or {}).get("account") or {}).get("doc"))
+        idle = GR.left_idle(alerts, shadow, trades, state.get("settings") or {}, done_s, since=(acct_doc or {}).get("since"))
+        acct_view = {**((acct_doc or {}).get("summary") or {}), "free_slots": {k: v for k, v in idle.items() if k != "days"}}
+        for line in ((acct_doc or {}).get("summary") or {}).get("line"), idle.get("line"):
+            if line:
+                insights.append(line)
+        growth_flags = GR.flags((acct_doc or {}).get("summary"), idle, port, (P.get("grading") or {}).get("growth_check"))
+    except Exception as ex:  # noqa: BLE001
+        acct_view = {"error": repr(ex)[:200]}
     journal = {"id": day, "date": day, "created_at": now.isoformat(timespec="seconds"),
                "shadow": agg(sh), "live": agg(closed), "by_strategy": by, "worked": worked,
                "didnt_work": didnt, "by_grade": journal_grades, "grade_rules": grade_rules,
                "market_condition": cond_today, "by_condition": by_cond, "all_weather_live": aw_live,
-               "by_pick": picks, "selection_study": sel_study, "overnight_watch": night,
+               "by_pick": picks, "selection_study": sel_study, "overnight_watch": night, "account": acct_view,
                "insights": insights or ["No statistically meaningful drift yet."],
                "changes": changes or ["No parameter changes today."], "params_version": P.get("version")}
+    try:
+        from . import version as _ver
+        journal["engine"] = _ver.info()          # which engine wrote this review, and whether its copy was whole
+    except Exception:  # noqa: BLE001
+        pass
     try:  # the list the scans cover, checked every day: size by tier, today's additions and removals, its source
         ui = D.universe_info(data_dir)
         ui.update(ext_status=S.ext_status(P), ext_label=S.TIER_LABEL.get(S.ext_status(P)), ext_size_mult=S.ext_rule(P)["size_mult"])
@@ -2564,7 +2635,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         ws_prev = ((state.get("learning") or {}).get("weakspots") or {}).get("doc")
         promos = [str(x.get("at"))[:10] for x in (bt_doc.get("promotions") or []) if x.get("at")]
         extra = {"overnight_flags": (night or {}).get("flags") or [], "all_weather_lag": aw_lag, "feature_gaps": feat_gaps,
-                 "last_promotion": max(promos) if promos else None,
+                 "last_promotion": max(promos) if promos else None, "growth_flags": growth_flags,
                  "close_through": len([x for x in port.get("lessons", []) if "buy-near-the-close order(s) recorded as not filled" in x])}
         found = WSP.detect(picks, port, by, journal_grades, grade_rules, cond_today,
                            {n_: S.meta(n_, P)["label"] for n_ in P["strategies"]}, now.date(), extra)
@@ -2577,6 +2648,15 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning")] + ws_sum["escalations"] if x)
     except Exception as ex:  # noqa: BLE001
         journal["weak_spots"] = {"error": repr(ex)[:200]}
+    try:  # Dec 3, 2026: did the last review reach its last step? (engine/docs.py marks it in learning/review_log)
+        from . import docs as DOCS_
+        miss = DOCS_.unfinished_review(((state.get("learning") or {}).get("review_log") or {}).get("doc"),
+                                       [d.date().isoformat() for d in w["close"].index], day)
+        if miss:
+            journal["review_check"] = miss
+            journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning"), miss] if x)
+    except Exception as ex:  # noqa: BLE001
+        journal["review_check"] = f"could not run: {ex!r}"[:200]
     storage_doc = prev_st = None
     try:  # what the database holds and how fast it grows; a warning reaches the owner the same way a list warning does
         from . import storage as ST
@@ -2601,7 +2681,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         _write(out, writes, "set", "strategy", "params", doc)
         writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
     for did, doc in ((("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ())
-                     + ((("weakspots", ws_doc),) if ws_doc else ())):
+                     + ((("weakspots", ws_doc),) if ws_doc else ()) + ((("account", acct_doc),) if acct_doc else ())):
         _write(out, writes, "set", "learning", did, doc)
         if (state.get("learning") or {}).get(did) or (did == "storage" and prev_st):
             writes[-1]["if_version"] = f"VERSION_OF_learning/{did} (get it first)"

@@ -79,3 +79,17 @@ prompts changed, from the chat with the exact text of ops/generated. The weekly 
 change: its engine now writes grading.selection_check by itself.
 - [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (5:29 PM)
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (5:52 PM)
+
+## Dec 3, 2026 (after the 12:06 PM engine publish): the account as a whole, and a review is done only when it finished
+
+The owner (Dec 3, 11:24 AM): close any gaps, find the opportunities that have not been used, keep growing the
+portfolio. Daily review: step 6 reads "account_room" (where the account has free slots and nothing to place), step
+6g works on opportunities like weak spots and names the account's own items and their evidence (journal "account",
+grading.growth_check; the position count, size and risk are the owner's settings: evidence only), the Journal entry
+and the final message carry the "Account:" and "Free slots:" lines. Backup check of the daily review: "ran" now
+also needs today's date in learning/review_log (written by the review's last step); a review with a journal and no
+mark is run again in full; the wait for a review still running is 45 minutes. Only these two prompts changed, from
+the chat with the exact text of ops/generated. The engine must be published first (done 12:06 PM): the mark is
+written by the engine, so the new backup check must never meet a review that ran on the older engine.
+- [ ] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [ ] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o

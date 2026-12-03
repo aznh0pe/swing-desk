@@ -1,0 +1,671 @@
+"""Is the account growing as fast as its own setups allow?
+
+Dec 3, 2026 (the owner: "keep growing the portfolio ... identify any opportunities and optimizations that haven't
+been utilized"). Until this module the desk graded every setup and every trade but never the account as a whole: it
+could not say whether the account beat simply holding SPY, how much of the money was at work, or how many slots
+stood empty while A+ setups filled on paper. And the weekly account simulation (backtest.portfolio) assumed every
+setup of a day has an order and the best-scored fills are kept, while an owner with three free slots places three
+orders and about two of them fill.
+
+account()           daily review: the account's value day by day (ledger plus open positions at the close), its
+                    time-weighted return against the same money put into SPY on the same days, how much of it was
+                    invested and how many position slots were in use. Kept in learning/account: the last
+                    RECOMPUTE sessions are worked out again on every run (a trade recorded late is picked up), older
+                    days are kept as they were, and whole years older than last year are folded into one line each,
+                    so the document stays small for good.
+left_idle()         daily review: A+ setups that would have filled on a day a slot stayed free, by why the slot was
+                    empty (no order placed / order placed and the price never came down / nothing to place).
+placement_replay()  the tested setups through the account with the orders it really has to place.
+weekly_check()      weekly recalibration: placement_replay at several orders-per-free-slot settings and at several
+                    position counts and sizes, in both periods, plus where the account has room (days with a free
+                    slot and no A+ setup, by market condition). Evidence: the position count, size and risk are the
+                    owner's settings and the desk never changes them.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import math
+
+import numpy as np
+import pandas as pd
+
+FLOW_TYPES = ("initial", "deposit", "withdrawal", "income")   # money in or out by the owner; "pnl" is the trading result
+WINDOW = 10        # sessions in the "lately" figures
+RECOMPUTE = 60     # sessions worked out again on every run
+BENCH = "SPY"
+PLACE_MULTS = (1.0, 1.5, 2.0, 3.0)
+BEHIND_SESSIONS, BEHIND_BY = 20, 0.02          # the account trails SPY by 2+ points over 20+ sessions: a weak spot
+IDLE_MIN, IDLE_WIN = 5, 0.70                   # 5+ A+ setups left without an order on free-slot days, 70%+ won
+PLACE_GAIN = 1.15                              # more orders per free slot grew the tested account 15%+ faster, both periods
+
+
+def _d(v) -> str:
+    return str(v or "")[:10]
+
+
+def _f(v, default=0.0) -> float:
+    try:
+        x = float(v)
+        return x if x == x else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _pos_key(t: dict):
+    return t.get("parent_id") or t.get("id")
+
+
+def _entry_day(t: dict) -> str:
+    return _d(t.get("entry_date") or t.get("opened_at"))
+
+
+def _exit_day(t: dict) -> str | None:
+    if t.get("status") != "closed":
+        return None
+    return _d(t.get("exit_date") or t.get("closed_at")) or None
+
+
+def max_open_of(settings: dict | None) -> int:
+    s = settings or {}
+    return int(_f(s.get("max_open_positions") or s.get("max_open"), 5) or 5)
+
+
+# ----------------------------------------------------------------------------- the account, day by day
+def _rows(trades: list, ledger: list, settings: dict, close: pd.DataFrame, sessions: list[str], bench: str) -> dict:
+    """One row per session: value at the close, the owner's money in or out, cost of the open positions, how many,
+    and the benchmark's close."""
+    led = [(_d(l.get("date") or l.get("created_at") or l.get("at")), _f(l.get("amount")), l.get("type")) for l in ledger]
+    if not any(t == "initial" for _, _, t in led):       # the same rule as portfolio.funds(): no ledger entry yet
+        first = min([d for d, _, _ in led if d] + [e for e in (_entry_day(t) for t in trades) if e] + sessions[:1])
+        led.append((first, _f((settings or {}).get("initial_balance"), 5000.0), "initial"))
+    led = sorted((d, a, t) for d, a, t in led if d)
+    idx = {d: i for i, d in enumerate(sessions)}
+    book = np.zeros(len(sessions))
+    flow = np.zeros(len(sessions))
+    before = 0.0                                           # money and results from before the first session shown
+    for d, a, t in led:
+        i = next((idx[s] for s in sessions if s >= d), None)   # a weekend entry counts on the next session
+        if d < sessions[0]:
+            before += a
+            continue
+        if i is None:
+            continue
+        book[i] += a
+        if t in FLOW_TYPES:
+            flow[i] += a
+    book = before + np.cumsum(book)
+    cl = close.reindex(pd.to_datetime(sessions))
+    spy = cl[bench].values if bench in cl.columns else np.full(len(sessions), np.nan)
+    cost = np.zeros(len(sessions))
+    gain = np.zeros(len(sessions))
+    keys = [set() for _ in sessions]
+    for t in trades:
+        e, x = _entry_day(t), _exit_day(t)
+        sh, ep = _f(t.get("shares")), _f(t.get("entry_price"))
+        if not e or sh <= 0 or ep <= 0 or (t.get("status") not in ("open", "closed")):
+            continue
+        px = cl[t.get("ticker")].values if t.get("ticker") in cl.columns else None
+        for i, s in enumerate(sessions):
+            if s < e or (x is not None and s >= x):       # held at the close of s: bought by then, not yet sold
+                continue
+            cost[i] += sh * ep
+            keys[i].add(_pos_key(t))
+            if px is not None and px[i] == px[i]:
+                gain[i] += sh * (px[i] - ep)
+    return {"sessions": sessions, "value": book + gain, "flow": flow, "cost": cost, "n": np.array([len(k) for k in keys]),
+            "spy": spy, "net_flows": float(sum(a for _, a, t in led if t in FLOW_TYPES))}
+
+
+def account(trades: list, ledger: list, settings: dict, close: pd.DataFrame, today, prev: dict | None = None,
+            bench: str = BENCH) -> dict | None:
+    """The learning/account document: the account against the same money in SPY, and how much of it was at work."""
+    today_s = today.isoformat() if hasattr(today, "isoformat") else _d(today)
+    all_s = [d.date().isoformat() for d in pd.to_datetime(close.index) if d.date().isoformat() <= today_s]
+    if not all_s:
+        return None
+    led_days = [_d(l.get("date") or l.get("created_at") or l.get("at")) for l in ledger]
+    starts = [d for d in led_days if d] + [e for e in (_entry_day(t) for t in trades) if e]
+    if not starts:
+        return None
+    start = min(starts)
+    prev = prev or {}
+    kept = {r[0]: r for r in prev.get("days") or []}
+    years = dict(prev.get("years") or {})
+    sessions = [s for s in all_s if s >= start]
+    if not sessions:
+        return None
+    # work out the newest RECOMPUTE sessions again; older days come from the stored document as they were
+    cut = sessions[-RECOMPUTE] if len(sessions) > RECOMPUTE else sessions[0]
+    have_older = all(s in kept for s in sessions if s < cut) and (start >= all_s[0] or bool(kept) or bool(years))
+    if not have_older:
+        cut = sessions[0]
+    fresh = [s for s in sessions if s >= cut]
+    r = _rows(trades, ledger, settings, close, fresh, bench)
+    rows = [kept[s] for s in sorted(kept) if s < cut and s >= start]
+    rows += [[s, round(float(r["value"][i]), 2), round(float(r["flow"][i]), 2), round(float(r["cost"][i]), 2),
+              int(r["n"][i]), (round(float(r["spy"][i]), 4) if r["spy"][i] == r["spy"][i] else None)]
+             for i, s in enumerate(fresh)]
+    # whole years older than last year are folded into one line each
+    this_year = int(today_s[:4])
+    old = sorted({x[0][:4] for x in rows if int(x[0][:4]) < this_year - 1})
+    for y in old:
+        yr = [x for x in rows if x[0][:4] == y]
+        base = _carry(years, y)
+        fac = _factors(yr, base)
+        years[y] = {"factor": fac["factor"], "spy_factor": fac["spy_factor"], "sessions": len(yr),
+                    "invested_sum": round(sum(x[3] / x[1] for x in yr if x[1] > 0), 4), "positions_sum": int(sum(x[4] for x in yr)),
+                    "cost_sum": round(sum(x[3] for x in yr), 2),
+                    "end_value": yr[-1][1], "end_spy": fac["last_spy"], "end_units": fac["units"], "first": yr[0][0], "last": yr[-1][0]}
+        rows = [x for x in rows if x[0][:4] != y]
+    doc = {"id": "account", "days": rows, "years": years, "since": (min([v["first"] for v in years.values()] + [rows[0][0]]) if rows else None),
+           "bench": bench, "max_open": max_open_of(settings), "net_flows": round(float(r["net_flows"]), 2)}
+    doc["summary"] = summary(doc)
+    return doc
+
+
+def _carry(years: dict, before_year: str) -> dict:
+    """Where the account stood at the end of the years folded before `before_year`."""
+    ys = sorted(y for y in years if y < before_year)
+    if not ys:
+        return {}
+    last = years[ys[-1]]
+    return {"value": last["end_value"], "spy": last["end_spy"], "units": last["end_units"],
+            "factor": float(np.prod([years[y]["factor"] for y in ys])),
+            "spy_factor": float(np.prod([years[y]["spy_factor"] for y in ys if years[y].get("spy_factor")]) or 1.0)}
+
+
+def _factors(rows: list, base: dict | None = None) -> dict:
+    """Time-weighted growth of the account and of the benchmark over `rows` (money moved in or out counts at the
+    start of its day), and the benchmark units the same money would hold."""
+    base = base or {}
+    pv, ps, units = base.get("value"), base.get("spy"), _f(base.get("units"))
+    fac, sfac = 1.0, 1.0
+    for d, v, f, c, n, s in rows:
+        start_v = (pv or 0.0) + f
+        if start_v > 0:
+            fac *= v / start_v
+        if s is not None:
+            ref = ps if ps else s                          # the first day's money buys at that day's close
+            units += f / ref
+            if ps:
+                sfac *= s / ps
+            ps = s
+        pv = v
+    return {"factor": round(fac, 6), "spy_factor": round(sfac, 6), "units": round(units, 6), "last_spy": ps}
+
+
+def summary(doc: dict) -> dict:
+    """The figures the journal and the dashboard show, from the stored days and folded years."""
+    rows, years = doc.get("days") or [], doc.get("years") or {}
+    if not rows:
+        return {}
+    base = _carry(years, "9999")
+    fac = _factors(rows, base)
+    factor = fac["factor"] * (base.get("factor") or 1.0)
+    spy_factor = fac["spy_factor"] * (base.get("spy_factor") or 1.0)
+    value = rows[-1][1]
+    mirror = fac["units"] * fac["last_spy"] if fac["last_spy"] else None
+    flows = _f(doc.get("net_flows"))                     # the owner's money in, net of money and income taken out
+    traded = [x for x in rows if x[4] > 0]
+    first_trade = traded[0][0] if traded else None
+    since_tr = [x for x in rows if first_trade and x[0] >= first_trade]
+    n_all = len(since_tr) + sum(v.get("sessions") or 0 for v in years.values())
+    inv_all = sum(x[3] / x[1] for x in since_tr if x[1] > 0) + sum(v.get("invested_sum") or 0.0 for v in years.values())
+    pos_all = sum(x[4] for x in since_tr) + sum(v.get("positions_sum") or 0 for v in years.values())
+    cost_all = sum(x[3] for x in since_tr) + sum(v.get("cost_sum") or 0.0 for v in years.values())
+    last = rows[-WINDOW:]
+    mo = int(doc.get("max_open") or 5)
+    out = {"since": doc.get("since"), "sessions": len(rows) + sum(v.get("sessions") or 0 for v in years.values()),
+           "asof": rows[-1][0], "value": round(value, 2), "gain": round(value - flows, 2),
+           "return": round(factor - 1, 5),
+           "spy_return": round(spy_factor - 1, 5) if fac["last_spy"] else None,
+           "spy_value": round(mirror, 2) if mirror is not None else None,
+           "invested": {"avg": round(inv_all / n_all, 4) if n_all else None,
+                        "lately": round(float(np.mean([x[3] / x[1] for x in last if x[1] > 0] or [0.0])), 4),
+                        "today": round(rows[-1][3] / rows[-1][1], 4) if rows[-1][1] > 0 else None},
+           "positions": {"max": mo, "avg": round(pos_all / n_all, 1) if n_all else None,
+                         "lately": round(float(np.mean([x[4] for x in last])), 1), "today": int(rows[-1][4]),
+                         "free_slot_days_lately": int(sum(1 for x in last if x[4] < mo)), "window": len(last)},
+           "return_on_invested": round((value - flows) / (cost_all / n_all), 5) if n_all and cost_all > 0 else None}
+    if out["spy_return"] is not None:
+        out["ahead"] = round(out["return"] - out["spy_return"], 5)
+    out["line"] = account_line(out)
+    return out
+
+
+def _pp(x, signed=True) -> str:
+    return (f"{100 * x:+.1f}%" if signed else f"{100 * x:.0f}%") if x is not None else "?"
+
+
+def _day_label(d: str) -> str:
+    try:
+        t = dt.date.fromisoformat(d)
+        return f"{t.strftime('%b')} {t.day}" + (f", {t.year}" if t.year != dt.date.today().year else "")
+    except ValueError:
+        return d
+
+
+def account_line(s: dict) -> str:
+    inv, pos = s.get("invested") or {}, s.get("positions") or {}
+    line = f"Account: {_pp(s.get('return'))} since {_day_label(str(s.get('since')))}"
+    if s.get("spy_return") is not None:
+        a = s.get("ahead") or 0.0
+        line += (f" against {_pp(s['spy_return'])} for SPY over the same days "
+                 f"({abs(100 * a):.1f} points {'ahead' if a >= 0 else 'behind'}; ${s['value']:,.0f} against "
+                 f"${s['spy_value']:,.0f} had the same money gone into SPY)")
+    line += "."
+    if inv.get("avg") is not None:
+        line += (f" On average {_pp(inv['avg'], False)} of the account was invested, in {pos.get('avg')} of {pos.get('max')} "
+                 f"positions; over the last {pos.get('window')} sessions {_pp(inv.get('lately'), False)} in {pos.get('lately')} "
+                 f"positions, with a free slot on {pos.get('free_slot_days_lately')} of them.")
+    if s.get("return_on_invested") is not None and inv.get("avg") is not None and inv["avg"] < 0.9:
+        line += f" The money that was invested earned {_pp(s['return_on_invested'])}."
+    return line
+
+
+# ----------------------------------------------------------------------------- setups left while a slot was free
+def left_idle(alerts: list, shadow: list, trades: list, settings: dict, sessions: list[str], window: int = WINDOW,
+              since: str | None = None) -> dict:
+    """Over the last `window` finished sessions: on the days a slot stayed empty, why. `sessions` are the finished
+    sessions, oldest first (ISO dates); `since`: the account's first day (earlier sessions are not its days)."""
+    smap = {s.get("alert_id"): s for s in shadow}
+    sessions = [d for d in sessions if not since or d >= since]
+    mo = max_open_of(settings)
+    days, left = [], []
+    tot = {"free_slot_days": 0, "slot_days_free": 0, "orders_never_reached": 0, "days_nothing_to_place": 0}
+    for d in sessions[-window:]:
+        held = {_pos_key(t) for t in trades if _entry_day(t) and _entry_day(t) < d
+                and (t.get("status") == "open" or (_exit_day(t) or "") >= d)}
+        bought = {_pos_key(t) for t in trades if _entry_day(t) == d} - held
+        free = max(0, mo - len(held) - len(bought))
+        ap = [a for a in alerts if _d(a.get("valid_for")) == d and a.get("type", "entry") == "entry"
+              and a.get("grade") == "A+" and a.get("status") != "superseded"]
+        ordered_miss, no_order = 0, []
+        for a in ap:
+            if a.get("trade_id") or a.get("status") == "filled":
+                continue
+            sh = (smap.get(a.get("id")) or {}).get("status")
+            if a.get("status") in ("placed", "unfilled", "cancelled"):
+                ordered_miss += int(sh == "unfilled")     # the order was in and the price never came down to it
+            elif sh in ("closed", "open"):
+                no_order.append(a)                        # no order, and it would have filled
+        row = {"day": d, "held": len(held), "bought": len(bought), "free_after": free, "aplus": len(ap),
+               "orders_never_reached": ordered_miss, "would_have_filled_no_order": len(no_order)}
+        days.append(row)
+        if free <= 0:
+            continue
+        tot["free_slot_days"] += 1
+        tot["slot_days_free"] += free
+        tot["orders_never_reached"] += ordered_miss
+        if not ap:
+            tot["days_nothing_to_place"] += 1
+        no_order.sort(key=lambda a: (a.get("rank") is None, _f(a.get("rank"), 999), -_f(a.get("score"))))
+        for a in no_order[:free]:                          # only as many as there were empty slots
+            s = smap.get(a.get("id")) or {}
+            ret = (float(s["exit"]) / float(s["fill"]) - 1) if s.get("status") == "closed" and s.get("fill") else None
+            left.append({"day": d, "ticker": a.get("ticker"), "strategy": a.get("strategy"), "rank": a.get("rank"),
+                         "optional": bool(a.get("also_qualified")), "ret": round(ret, 5) if ret is not None else None,
+                         "pct_of_capital": a.get("pct_of_capital")})
+    graded = [x for x in left if x["ret"] is not None]
+    wins = sum(1 for x in graded if x["ret"] > 0)
+    out = {"window": len(days), **tot, "max_open": mo, "setups_left": len(left), "graded": len(graded), "wins": wins,
+           "win_rate": round(wins / len(graded), 4) if graded else None,
+           "avg_ret": round(float(np.mean([x["ret"] for x in graded])), 5) if graded else None,
+           "account_effect": round(sum(x["ret"] * _f(x.get("pct_of_capital")) / 100 for x in graded), 5) if graded else None,
+           "optional_share": round(sum(1 for x in left if x["optional"]) / len(left), 3) if left else None,
+           "left": left[-30:], "days": days}
+    out["line"] = idle_line(out)
+    return out
+
+
+def idle_line(o: dict) -> str | None:
+    if not o.get("free_slot_days"):
+        return None
+    line = (f"Free slots: a position slot stayed empty on {o['free_slot_days']} of the last {o['window']} sessions "
+            f"({o['slot_days_free']} slot-days).")
+    if o.get("setups_left"):
+        line += f" {o['setups_left']} A+ setup(s) with no order would have filled into them"
+        if o.get("graded"):
+            line += (f": {o['wins']} of {o['graded']} graded so far won, {_pp(o['avg_ret'])} on average"
+                     + (f", about {_pp(o['account_effect'])} of the account at their sizes" if o.get("account_effect") else ""))
+        line += "."
+    if o.get("orders_never_reached"):
+        line += f" {o['orders_never_reached']} order(s) were placed and the price never came down to the limit."
+    if o.get("days_nothing_to_place"):
+        line += f" On {o['days_nothing_to_place']} of those days there was no A+ setup to place."
+    return line
+
+
+# ----------------------------------------------------------------------------- the tested setups through the account
+def _one_per_day(sent: pd.DataFrame) -> pd.DataFrame:
+    s = sent.sort_values(["signal_date", "score"], ascending=[True, False])
+    return s.drop_duplicates(["signal_date", "ticker"], keep="first")
+
+
+def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.0, max_pos_pct: float = 14.0,
+                     place_mult: float | None = 1.0, calendar: pd.Series | None = None, start_capital: float = 5000.0,
+                     fills_by: str = "score", seed: int = 7) -> dict:
+    """The account day by day on tested setups (filled or not), with the orders it really has to place.
+
+    place_mult None: every setup of the day has an order and the best-scored fills are kept (what
+    backtest.portfolio assumes). place_mult k: orders go to the first ceil(free slots x k) setups in score order;
+    the ones that fill are taken in score order (fills_by "random": in no particular order, since real fills come
+    by time of day, not by score) until the slots are full, and the orders still working are cancelled.
+    calendar: market condition per trading day (index: dates), so days without any setup count as days too."""
+    need = ["signal_date", "ticker", "score", "filled", "ret", "fill", "stop", "exit_date"]
+    tr = _one_per_day(sent[[c for c in need + ["stop0"] if c in sent.columns]])
+    if tr.empty:
+        return {"trades": 0}
+    stop_col = "stop0" if "stop0" in tr.columns else "stop"
+    groups = {d: g for d, g in tr.groupby("signal_date", sort=True)}
+    cal = calendar if calendar is not None else pd.Series(dtype=object)
+    days = sorted(set(groups) | set(pd.to_datetime(cal.index)))
+    days = [d for d in days if tr["signal_date"].min() <= d <= tr["signal_date"].max()]
+    rng = np.random.default_rng(seed)
+    capital, open_pos, curve, taken = float(start_capital), [], [], []
+    c = {"days": 0, "free_days": 0, "full_days": 0, "idle_no_setup": 0, "slot_empty_days": 0, "empty_setups_left": 0,
+         "orders": 0, "fills": 0, "fills_past_slots": 0, "inv_sum": 0.0, "pos_sum": 0}
+    by_cond = {}
+    for day in days:
+        still = []
+        for ex, pnl, dollars in open_pos:
+            if ex <= day:
+                capital += pnl
+                curve.append((ex, capital))
+            else:
+                still.append((ex, pnl, dollars))
+        open_pos = still
+        free = max_open - len(open_pos)
+        c["days"] += 1
+        c["pos_sum"] += len(open_pos)
+        c["inv_sum"] += sum(x[2] for x in open_pos) / capital if capital > 0 else 0.0
+        cond = cal.get(day) if len(cal) else None
+        bc = by_cond.setdefault(cond or "unknown", {"days": 0, "free_days": 0, "idle_no_setup": 0, "free_sum": 0})
+        bc["days"] += 1
+        g = groups.get(day)
+        if free <= 0:
+            c["full_days"] += 1
+            continue
+        c["free_days"] += 1
+        bc["free_days"] += 1
+        bc["free_sum"] += free
+        if g is None:
+            c["idle_no_setup"] += 1
+            bc["idle_no_setup"] += 1
+            continue
+        rows = list(g.itertuples(index=False))
+        n_orders = len(rows) if place_mult is None else min(len(rows), int(math.ceil(free * place_mult - 1e-9)))
+        placed = rows[:n_orders]
+        c["orders"] += n_orders
+        fills = [r for r in placed if bool(r.filled) and r.ret == r.ret and (r.fill - getattr(r, stop_col)) > 0]
+        c["fills"] += len(fills)
+        if fills_by == "random" and len(fills) > free:
+            fills = [fills[i] for i in rng.permutation(len(fills))]
+        take = fills[:free]
+        c["fills_past_slots"] += len(fills) - len(take)
+        for r in take:
+            risk_ps = r.fill - getattr(r, stop_col)
+            dollars = min(capital * risk_pct / 100 / risk_ps * r.fill, capital * max_pos_pct / 100)
+            pnl = dollars * r.ret
+            open_pos.append((r.exit_date, pnl, dollars))
+            taken.append((day, r.ret, pnl))
+        if len(take) < free:
+            c["slot_empty_days"] += 1
+            c["empty_setups_left"] += int(len(rows) > n_orders)
+    for ex, pnl, dollars in sorted(open_pos, key=lambda x: x[0]):
+        capital += pnl
+        curve.append((ex, capital))
+    if not taken:
+        return {"trades": 0}
+    cv = pd.DataFrame(curve, columns=["date", "equity"]).sort_values("date")
+    dd = float((cv["equity"] / cv["equity"].cummax() - 1).min()) if len(cv) else 0.0
+    years = max((days[-1] - days[0]).days / 365.25, 0.25)
+    cagr = (capital / start_capital) ** (1 / years) - 1 if capital > 0 else -1.0
+    rets = np.array([x[1] for x in taken])
+    n = c["days"]
+    return {"trades": int(len(taken)), "win_rate": round(float((rets > 0).mean()), 4), "avg_ret": round(float(rets.mean()), 5),
+            "cagr": round(float(cagr), 4), "max_dd": round(dd, 4), "trades_per_year": round(len(taken) / years, 1),
+            "orders": int(c["orders"]), "fill_share": round(c["fills"] / c["orders"], 4) if c["orders"] else None,
+            "fills_past_slots": int(c["fills_past_slots"]),
+            "avg_invested": round(c["inv_sum"] / n, 4), "avg_positions": round(c["pos_sum"] / n, 2),
+            "free_slot_days": round(c["free_days"] / n, 4), "idle_no_setup_days": round(c["idle_no_setup"] / n, 4),
+            "slot_left_empty_days": round(c["slot_empty_days"] / n, 4),
+            "empty_while_setups_had_no_order": round(c["empty_setups_left"] / c["slot_empty_days"], 4) if c["slot_empty_days"] else None,
+            "by_condition": {k: {"days": v["days"], "free_slot_days": round(v["free_days"] / v["days"], 4),
+                                 "idle_no_setup_days": round(v["idle_no_setup"] / v["days"], 4),
+                                 "avg_free_slots": round(v["free_sum"] / v["days"], 2)}
+                             for k, v in by_cond.items() if v["days"]}}
+
+
+def _calendar(all_tr: pd.DataFrame) -> pd.Series:
+    """Market condition per day, from every tested signal (nearly every trading day has one)."""
+    from . import strategies as S
+    cols = ["spy_above200", "vix_ratio", "spy_ret5"]
+    if not set(cols) <= set(all_tr.columns):
+        return pd.Series(dtype=object)
+    day = all_tr.groupby("signal_date")[cols].first()
+    cal = pd.Series(S.condition_series(day).values, index=day.index)
+    if len(cal):                                           # a thin book (few signal days): every weekday counts as a day
+        bd = pd.bdate_range(cal.index.min(), cal.index.max())
+        if len(cal) < 0.8 * len(bd):
+            cal = cal.reindex(bd).ffill()
+    return cal
+
+
+def settings_grid(acct: dict) -> list:
+    """Position counts and sizes that put about the same share of the account to work as the owner's settings do."""
+    mo, mp, rp = int(acct["max_open"]), float(acct["max_position_pct"]), float(acct["risk_pct"])
+    total = mo * mp
+    grid = []
+    for n in sorted({max(3, mo - 2), mo, mo + 3, mo * 2}):
+        grid.append({"max_open": n, "max_position_pct": round(total / n, 1), "risk_pct": rp, "yours": n == mo})
+    for r in sorted({max(0.5, rp / 2), rp * 1.5} - {rp}):
+        grid.append({"max_open": mo, "max_position_pct": mp, "risk_pct": r, "yours": False})
+    return grid
+
+
+_KEEP = ("trades", "win_rate", "avg_ret", "cagr", "max_dd", "trades_per_year", "orders", "fill_share", "fills_past_slots",
+         "avg_invested", "avg_positions", "free_slot_days", "idle_no_setup_days", "slot_left_empty_days",
+         "empty_while_setups_had_no_order")
+
+
+def weekly_check(all_tr: pd.DataFrame, split, sc: float, pw: float, acct: dict | None, sent: dict | None = None,
+                 pace: dict | None = None) -> dict:
+    """Both periods: what the desk sends replayed through the account at several orders-per-free-slot settings, at
+    several position counts and sizes, and at faster weekly top-up paces, plus where the account has room.
+    sent: {"2008-2021": frame, "2022-now": frame} of every setup the desk sends (A+ and weekly top-ups, filled or
+    not); without it the A+ setups alone are used. pace: {top-ups per weekday: the same two frames at that pace}.
+    Measurement only."""
+    acct = {"max_open": 5, "risk_pct": 1.25, "max_position_pct": 25.0, **{k: v for k, v in (acct or {}).items() if v is not None}}
+    split = pd.Timestamp(split)
+    ap = all_tr[(all_tr["score"] >= sc) & (all_tr["p"] >= pw)]
+    cal = _calendar(all_tr)
+    out = {"bar": {"score": float(sc), "pwin": float(pw)}, "account": {k: acct[k] for k in ("max_open", "risk_pct", "max_position_pct")},
+           "setups": "A+ and weekly top-ups" if sent else "A+ only",
+           "about": ("Every setup the desk sends (filled or not) replayed through the account. \"orders_per_free_slot\" is "
+                     "how many orders go in for each free slot (in score order; fills are taken until the slots are full "
+                     "and the rest are cancelled); \"every setup\" is the weekly account simulation's own assumption. "
+                     "\"pace\" is how many setups a weekday the weekly top-ups fill up to (the live rule is one). In "
+                     "2008-2021 the win model was fitted on the same trades, so compare rows inside a period, not the "
+                     "periods with each other. Position count, size and risk are the owner's settings."),
+           "periods": {}}
+    for name, m_ap, m_cal in (("2008-2021", ap["signal_date"] < split, cal.index < split),
+                              ("2022-now", ap["signal_date"] >= split, cal.index >= split)):
+        sub = (sent or {}).get(name) if sent else ap[m_ap]
+        cl = cal[m_cal]
+        if sub is None or sub.empty:
+            continue
+        kw = dict(max_open=int(acct["max_open"]), risk_pct=float(acct["risk_pct"]), max_pos_pct=float(acct["max_position_pct"]), calendar=cl)
+        place = []
+        for k in (None,) + PLACE_MULTS:
+            r = placement_replay(sub, place_mult=k, **kw)
+            place.append({"orders_per_free_slot": "every setup" if k is None else k, **{x: r.get(x) for x in _KEEP}})
+        base = placement_replay(sub, place_mult=1.0, **kw)
+        grid = []
+        for g in settings_grid(acct):
+            r = base if g["yours"] else placement_replay(sub, place_mult=1.0, max_open=g["max_open"], risk_pct=g["risk_pct"],
+                                                        max_pos_pct=g["max_position_pct"], calendar=cl)
+            grid.append({**g, **{x: r.get(x) for x in ("trades", "win_rate", "cagr", "max_dd", "avg_invested", "free_slot_days")}})
+        rows = [{"per_weekday": 1, **{x: base.get(x) for x in ("trades", "win_rate", "cagr", "max_dd", "avg_invested", "avg_positions")}}]
+        for n, frames in sorted((pace or {}).items()):
+            f = (frames or {}).get(name)
+            if f is None or f.empty:
+                continue
+            r = placement_replay(f, place_mult=1.0, **kw)
+            rows.append({"per_weekday": int(n), **{x: r.get(x) for x in ("trades", "win_rate", "cagr", "max_dd", "avg_invested", "avg_positions")}})
+        out["periods"][name] = {"placement": place, "settings": grid, "pace": rows, "room_by_condition": base.get("by_condition")}
+    out["reading"] = reading(out)
+    return out
+
+
+def _row(rows: list, key, val):
+    return next((r for r in rows or [] if r.get(key) == val), None) or {}
+
+
+def _same(rows: list, g: dict) -> dict:
+    return next((r for r in rows or [] if all(r.get(k) == g.get(k) for k in ("max_open", "max_position_pct", "risk_pct"))), {})
+
+
+def reading(chk: dict) -> list:
+    """The check in plain sentences, with both periods side by side."""
+    ps = chk.get("periods") or {}
+    a, b = ps.get("2008-2021") or {}, ps.get("2022-now") or {}
+    if not a or not b:
+        return []
+
+    def two(fn):
+        return f"{fn(a)} in 2008-2021 and {fn(b)} in 2022-now"
+
+    def pl(p, k, f="cagr"):
+        return _row(p["placement"], "orders_per_free_slot", k).get(f)
+
+    def yr(v):
+        return f"{100 * (v or 0):.0f}% a year"
+    out = [f"With the live rules and your settings the tested account was {two(lambda p: _pp(pl(p, 1.0, 'avg_invested'), False))} "
+           f"invested on average ({two(lambda p: str(pl(p, 1.0, 'avg_positions')))} of {chk['account']['max_open']} positions) and "
+           f"grew {two(lambda p: yr(pl(p, 1.0)))} (worst drawdown {two(lambda p: _pp(pl(p, 1.0, 'max_dd')))}).",
+           f"Orders: one order per free slot gives the figures above; two per free slot, cancelling what is still working once "
+           f"the slots are full, {two(lambda p: yr(pl(p, 2.0)))}; an order on every setup (the weekly simulation's own "
+           f"assumption) {two(lambda p: yr(pl(p, 'every setup')))}."]
+    for n in sorted({r["per_weekday"] for r in (a.get("pace") or []) + (b.get("pace") or [])} - {1}):
+        ra, rb = _row(a.get("pace"), "per_weekday", n), _row(b.get("pace"), "per_weekday", n)
+        if ra and rb:
+            out.append(f"Top-up pace: filling up to {n} setups a weekday instead of one grew the tested account {yr(ra.get('cagr'))} "
+                       f"in 2008-2021 and {yr(rb.get('cagr'))} in 2022-now, with a worst drawdown of {_pp(ra.get('max_dd'))} and "
+                       f"{_pp(rb.get('max_dd'))} and {_pp(ra.get('win_rate'), False)} / {_pp(rb.get('win_rate'), False)} of its trades won.")
+    ya, yb = _row(a.get("settings"), "yours", True), _row(b.get("settings"), "yours", True)
+    for g in b.get("settings") or []:
+        if g.get("yours"):
+            continue
+        ga = _same(a.get("settings"), g)
+        if not ga:
+            continue
+        both = (g.get("cagr") or -9) > (yb.get("cagr") or -9) and (ga.get("cagr") or -9) > (ya.get("cagr") or -9)
+        out.append(f"Settings: {g['max_open']} positions at up to {g['max_position_pct']:g}% each, risk {g['risk_pct']:g}%: "
+                   f"{yr(ga.get('cagr'))} (worst drawdown {_pp(ga.get('max_dd'))}) in 2008-2021 and {yr(g.get('cagr'))} "
+                   f"({_pp(g.get('max_dd'))}) in 2022-now; "
+                   + ("faster than yours in both periods." if both else "not faster than yours in both periods."))
+    return out
+
+
+def pace_gain(chk: dict | None) -> dict | None:
+    """Did a faster top-up pace grow the tested account 15%+ faster in BOTH periods, without a drawdown more than 3
+    points deeper or a win rate more than 2 points lower in either? (The desk's own rule, so a pass is tested work
+    for the research step, never a change by itself.)"""
+    ps = (chk or {}).get("periods") or {}
+    if not {"2008-2021", "2022-now"} <= set(ps):
+        return None
+    best = None
+    for n in sorted({r["per_weekday"] for p in ps.values() for r in p.get("pace") or []} - {1}):
+        rows, ok = {}, True
+        for name, p in ps.items():
+            one, more = _row(p.get("pace"), "per_weekday", 1), _row(p.get("pace"), "per_weekday", n)
+            if not one.get("cagr") or not more.get("cagr") or one["cagr"] <= 0:
+                ok = False
+                break
+            rows[name] = {"one": one["cagr"], "more": more["cagr"], "dd_one": one.get("max_dd"), "dd_more": more.get("max_dd")}
+            ok = ok and more["cagr"] >= one["cagr"] * PLACE_GAIN and (more.get("max_dd") or 0) >= (one.get("max_dd") or 0) - 0.03 \
+                and (more.get("win_rate") or 0) >= (one.get("win_rate") or 0) - 0.02
+        if ok and best is None:
+            best = {"per_weekday": n, "rows": rows}
+    return best
+
+
+def placement_gain(chk: dict | None) -> dict | None:
+    """Did more orders per free slot grow the tested account faster in BOTH periods (and not at a deeper drawdown)?"""
+    ps = (chk or {}).get("periods") or {}
+    if not {"2008-2021", "2022-now"} <= set(ps):
+        return None
+    best = None
+    for k in PLACE_MULTS[1:]:
+        ok, rows = True, {}
+        for name, p in ps.items():
+            one, more = _row(p.get("placement"), "orders_per_free_slot", 1.0), _row(p.get("placement"), "orders_per_free_slot", k)
+            if not one.get("cagr") or not more.get("cagr") or one["cagr"] <= 0:
+                ok = False
+                break
+            rows[name] = {"one": one["cagr"], "more": more["cagr"], "dd_one": one.get("max_dd"), "dd_more": more.get("max_dd")}
+            ok = ok and more["cagr"] >= one["cagr"] * PLACE_GAIN and (more.get("max_dd") or 0) >= (one.get("max_dd") or 0) - 0.03
+        if ok and (best is None or min(r["more"] / r["one"] for r in rows.values()) > min(r["more"] / r["one"] for r in best["rows"].values())):
+            best = {"orders_per_free_slot": k, "rows": rows}
+    return best
+
+
+def room_brief(chk: dict | None, live: dict | None) -> dict:
+    """For the research step: where a new strategy can add to the account."""
+    from . import strategies as S
+    out = {"what": ("Where a new strategy can add to the account. The tested account is mostly idle on quiet days and "
+                    "full on selloff days, so a new strategy grows it when its setups come, at A+ quality, on days with "
+                    "free slots and nothing to place; on a crowded day its setups only count if they outrank the picks "
+                    "already taken (the promotion check asks for higher simulated account growth, not more setups)."),
+           "tested": [], "live": (live or {}).get("line")}
+    mo = ((chk or {}).get("account") or {}).get("max_open")
+    for name in ("2008-2021", "2022-now"):
+        p = ((chk or {}).get("periods") or {}).get(name) or {}
+        one = _row(p.get("placement"), "orders_per_free_slot", 1.0)
+        if not one:
+            continue
+        conds = sorted((p.get("room_by_condition") or {}).items(), key=lambda kv: -(kv[1].get("days") or 0))
+        out["tested"].append(
+            f"{name}: {_pp(one.get('avg_invested'), False)} of the account invested on average ({one.get('avg_positions')} of {mo} "
+            "positions). " + "; ".join(
+                f"{S.CONDITION_PLURAL.get(c, c)} ({v['days']} days): {v['avg_free_slots']} slots free on average, a free slot "
+                f"and nothing to place on {_pp(v.get('idle_no_setup_days'), False)} of days" for c, v in conds if c in S.CONDITION_PLURAL) + ".")
+    return out
+
+
+# ----------------------------------------------------------------------------- what the daily review flags
+def flags(acct_summary: dict | None, idle: dict | None, port: dict | None, growth_check: dict | None) -> list:
+    """Weak spots and unused opportunities in the account's growth, each {key, title, measure, kind}."""
+    out = []
+    s, i, p = acct_summary or {}, idle or {}, port or {}
+    if (s.get("sessions") or 0) >= BEHIND_SESSIONS and s.get("ahead") is not None and s["ahead"] <= -BEHIND_BY:
+        inv = (s.get("invested") or {}).get("avg")
+        out.append({"key": "behind_market", "kind": "weak spot", "title": "The account trails SPY over the same days",
+                    "measure": f"{_pp(s['return'])} vs {_pp(s['spy_return'])} for SPY since {s.get('since')}; "
+                               f"{_pp(inv, False)} invested on average; the invested money earned {_pp(s.get('return_on_invested'))}"})
+    if (i.get("graded") or 0) >= IDLE_MIN and (i.get("win_rate") or 0) >= IDLE_WIN:
+        out.append({"key": "idle_capital", "kind": "opportunity", "title": "A+ setups filled on paper while a slot stood empty",
+                    "measure": f"{i['setups_left']} with no order on {i['free_slot_days']} free-slot days of the last {i['window']} "
+                               f"sessions: {i['wins']} of {i['graded']} won, {_pp(i['avg_ret'])} average"
+                               + (f", about {_pp(i['account_effect'])} of the account" if i.get("account_effect") else "")
+                               + (f"; {i['orders_never_reached']} placed orders never reached" if i.get("orders_never_reached") else "")})
+    b, w = p.get("beyond_slots") or {}, p.get("within_slots") or {}
+    if (b.get("n") or 0) >= 15 and (w.get("n") or 0) >= 15 and b.get("win_rate") is not None and w.get("win_rate") is not None \
+            and b["win_rate"] >= w["win_rate"] and (b.get("avg_ret") or 0) > 0.005:
+        out.append({"key": "capacity", "kind": "opportunity", "title": "Setups ranked beyond the free slots win as often as the ones inside them",
+                    "measure": f"{_pp(b['win_rate'], False)} of {b['n']} beyond the slots ({_pp(b.get('avg_ret'))}) vs "
+                               f"{_pp(w['win_rate'], False)} of {w['n']} inside them"})
+    g = placement_gain(growth_check)
+    if g:
+        r1, r2 = g["rows"]["2008-2021"], g["rows"]["2022-now"]
+        out.append({"key": "orders_per_slot", "kind": "opportunity", "title": "More orders than free slots grew the tested account faster in both periods",
+                    "measure": f"{g['orders_per_free_slot']:g} orders per free slot: {100 * r1['more']:.0f}% a year vs {100 * r1['one']:.0f}% "
+                               f"with one (2008-2021), {100 * r2['more']:.0f}% vs {100 * r2['one']:.0f}% (2022-now)"})
+    pg = pace_gain(growth_check)
+    if pg:
+        r1, r2 = pg["rows"]["2008-2021"], pg["rows"]["2022-now"]
+        out.append({"key": "topup_pace", "kind": "opportunity", "title": "A faster weekly top-up pace grew the tested account faster in both periods",
+                    "measure": f"{pg['per_weekday']} a weekday: {100 * r1['more']:.0f}% a year vs {100 * r1['one']:.0f}% (2008-2021), "
+                               f"{100 * r2['more']:.0f}% vs {100 * r2['one']:.0f}% (2022-now)"})
+    return out

@@ -35,9 +35,28 @@ def source(root: pathlib.Path = ROOT) -> str:
     return "repo" if (root / ".git").exists() else "dashboard copy"
 
 
+def verify(root: pathlib.Path = ROOT) -> dict | None:
+    """Is this copy the published engine, whole? Dec 3, 2026: a run reads the manifest and then each file from the
+    dashboard; a file that failed to load, was not renamed back from .py.txt, or came from an older version while
+    a new one was being published would run as a mix, and nothing compared the copy with its manifest. None when
+    there is no manifest beside the files (the repo itself)."""
+    m = root / "engine" / "MANIFEST.json"
+    if not m.exists():
+        return None
+    try:
+        want = json.loads(m.read_text()).get("fingerprint")
+    except Exception:
+        return None
+    if not want:
+        return None
+    got = fingerprint(root)
+    left = sorted(p.name for p in (root / "engine").glob("*.py.txt"))
+    return {"matches_published": got == want, "published": want, **({"not_renamed": left} if left else {})}
+
+
 def info() -> dict:
     try:
-        return {"fingerprint": fingerprint(), "source": source()}
+        return {"fingerprint": fingerprint(), "source": source(), **(verify() or {})}
     except Exception as e:  # never let bookkeeping stop a scan
         return {"fingerprint": None, "source": source(), "error": str(e)[:160]}
 

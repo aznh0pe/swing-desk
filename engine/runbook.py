@@ -42,6 +42,10 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
 4. Read the saves back. Anything that failed, was refused, retried or fell back is a run problem: it leads the
    email and its headline, shows as a red banner on the dashboard and, for runs without an email, goes out as a
    phone alert. A backup check re-runs a run that failed or never ran.
+5. A daily review is done only when it reached its last step: that step marks the day in learning/review_log. The
+   backup check runs a review again when its journal is there and the mark is not, and the next day's review
+   reports a missing mark as a run problem. Every scan and review also records whether the engine copy it loaded
+   matches the published one (its "engine" field: matches_published).
 
 ## News on what you hold
 
@@ -112,6 +116,15 @@ nearing 45% of its size. A warning is a run problem.
   the day's research ideas to fix it, and records what was found and done. A rule changes only through a test that
   holds in both periods and the promotion check. One left three review days with nothing recorded is a run problem
   with a phone alert; a fix that needs an engine change is made from the Swing Desk chat the same day.
+- Keep growing the portfolio (Dec 3, 2026). The account is measured as a whole in every daily review
+  (engine/growth.py, learning/account): its return against the same money put into SPY on the same days, how much
+  of it was invested, how many position slots were in use, and the A+ setups that filled on paper while a slot
+  stood empty, by why. Every Saturday the tested setups are replayed through the account in both periods
+  (grading.growth_check): one order per free slot against more, other position counts and sizes, a faster top-up
+  pace, and where the account has free slots and nothing to place, which is where the research step aims new
+  strategies. What these show is tracked like any weak spot (behind_market, idle_capital, capacity,
+  orders_per_slot, topup_pace). The number of positions, the position size and the risk per trade are the owner's
+  settings: there the desk shows the evidence, never changes them and never advises.
 - Every alert and position shows its size as a % of the portfolio. On crowded A+ days the best come first with an
   execution order and the rest are optional; optional setups are not kept past a full day after their day.
 - Alerts carry every detail in the email itself; the desk never needs the owner's personal email account and never

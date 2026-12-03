@@ -1326,6 +1326,14 @@ def cmd_next(state_dir, out_dir, data_dir=None):
                              "open": WSP.summary(wd, cal.now_pt().date().isoformat())["open"]}
     except Exception as ex:  # noqa: BLE001
         res["weak_spots"] = {"error": repr(ex)[:200]}
+    try:  # Dec 3, 2026: where the account has room, so the day's designs aim at days their setups can be taken (engine/growth.py)
+        from . import growth as GR
+        from .portfolio import load_collection as _lc2
+        pd_ = load_state(state_dir).get("params_doc") or {}
+        res["account_room"] = GR.room_brief(((pd_.get("params") or pd_).get("grading") or {}).get("growth_check"),
+                                            ((_lc2(state_dir, "learning").get("account") or {}).get("doc") or {}).get("summary"))
+    except Exception as ex:  # noqa: BLE001
+        res["account_room"] = {"error": repr(ex)[:200]}
     (out / "next.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
 

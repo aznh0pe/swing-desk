@@ -1,5 +1,5 @@
 {
- "fingerprint": "cce64bd54327",
+ "fingerprint": "d1f28378ff37",
  "files": [
   "engine/__init__.py",
   "engine/archive.py",
@@ -12,6 +12,7 @@
   "engine/data.py",
   "engine/docs.py",
   "engine/export.py",
+  "engine/growth.py",
   "engine/housekeep.py",
   "engine/indicators.py",
   "engine/learnlog.py",
@@ -52,6 +53,7 @@
   "engine/data.py.txt",
   "engine/docs.py.txt",
   "engine/export.py.txt",
+  "engine/growth.py.txt",
   "engine/housekeep.py.txt",
   "engine/indicators.py.txt",
   "engine/learnlog.py.txt",
