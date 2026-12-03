@@ -47,3 +47,52 @@ def test_fills_tell_a_price_that_never_came_down_from_an_order_not_filled():
     assert rep["never_reached_by_atr"] == [0.2]
     assert rep["traded_through_if_limit_higher"]["limit +0.3 ATR"] == 1.0
     assert np.isclose(rep["traded_through_if_limit_higher"]["limit +0.05 ATR"], 2 / 3, atol=1e-3)
+
+
+def test_the_daily_selection_check_judges_the_ranking_inside_the_same_day():
+    """Dec 2, 2026: top picks 65% of 20 against optional A+ 96% of 158 read as a ranking fault, but optional setups
+    exist only on crowded days that all bounced; on the days with both, the top picks earned more."""
+    from engine import calibrate as C
+    alerts, shadow = [], []
+    def add(i, day, rank, r):
+        alerts.append({"id": i, "valid_for": day, "rank": rank, "also_qualified": rank is None})
+        shadow.append({"alert_id": i, "status": "closed", "fill": 100.0, "exit": 100.0 * (1 + r)})
+    for d in range(12):                                    # crowded days: everything bounces, top picks a bit more
+        day = f"2026-11-{10 + d:02d}"
+        add(f"f{d}", day, 1, 0.03)
+        for k in range(10):
+            add(f"o{d}-{k}", day, None, 0.02)
+    for d in range(10):                                    # quiet days: a lone top pick, often a loss
+        add(f"q{d}", f"2026-10-{10 + d:02d}", 1, 0.02 if d < 4 else -0.02)
+    sc = C.pick_scorecard(alerts, shadow)
+    assert sc["first"]["n"] == 22 and sc["first"]["win_rate"] < sc["optional"]["win_rate"] - 0.25   # the mixed view
+    assert sc["same_day"] == {"days": 12, "first_ahead_days": 12, "first": {"n": 12, "wins": 12, "win_rate": 1.0, "avg_ret": 0.03},
+                              "below": {"n": 120, "wins": 120, "win_rate": 1.0, "avg_ret": 0.02}}
+    assert sc["quiet_days"]["n"] == 10 and sc["quiet_days"]["wins"] == 4
+    line = C.pick_scorecard_line(sc)
+    assert "ahead on 12 of 12 days" in line and "quiet days with only top picks they won 4 of 10" in line
+    assert "up for review" not in line                    # not a ranking fault
+
+
+def test_the_fill_line_tells_a_market_that_never_came_down_from_an_execution_miss():
+    from engine import learnlog as LL, strategies as S
+    P = S.params_with_defaults(None)
+    lim = [{"type": "entry", "id": f"L{i}", "ticker": f"T{i}", "valid_for": f"2026-11-{20 + i % 3}", "entry": 10.0,
+            "strategy": "MR_STRETCH", "status": "filled" if i < 6 else "unfilled", "order": "Buy LIMIT $10.00, day order"}
+           for i in range(12)]
+    shadow = [{"alert_id": a["id"], "status": "closed" if a["status"] == "filled" else "unfilled", "fill": 10.0, "exit": 10.3}
+              for a in lim]
+    doc = LL.portfolio_stats(lim, shadow, [], [], "2026-12-02", P, {"MR_STRETCH": 0.8})
+    msg = next(x for x in doc["lessons"] if x.startswith("Your limit orders filled"))
+    assert "nothing to change on your side" in msg and "go in before the open" not in msg and "6 of 6" in msg
+    shadow[-1]["status"] = "closed"                        # this one traded through and still did not fill
+    doc = LL.portfolio_stats(lim, shadow, [], [], "2026-12-02", P, {"MR_STRETCH": 0.8})
+    msg = next(x for x in doc["lessons"] if x.startswith("Your limit orders filled"))
+    assert "1 traded through it and still did not fill" in msg and "nothing to change" not in msg
+
+
+def test_the_daily_review_keeps_the_study_in_its_journal():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parent.parent / "engine" / "calibrate.py").read_text()
+    assert '"by_pick": picks, "selection_study": sel_study,' in src
+    assert "measurement only: a failure never costs a review" in src

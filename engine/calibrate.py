@@ -2198,7 +2198,9 @@ def pick_scorecard(alerts: list, shadow: list) -> dict:
     the optional A+ setups did on paper (every sent setup, placed or not, graded as if placed exactly as sent).
     Owner, Nov 23, 2026: show the best ones first, and never stop testing: the optional ones are graded too."""
     grp = {str(a.get("id")): pick_group(a) for a in alerts if a.get("grade_kind", "aplus") != "watch"}
+    day = {str(a.get("id")): str(a.get("valid_for") or "")[:10] for a in alerts}
     out = {k: {"n": 0, "wins": 0, "ret": 0.0} for k in ("first", "next", "optional")}
+    by_day = {}
     for s in shadow:
         g = grp.get(str(s.get("alert_id")))
         if g is None or s.get("status") != "closed":
@@ -2211,12 +2213,33 @@ def pick_scorecard(alerts: list, shadow: list) -> dict:
         o["n"] += 1
         o["wins"] += int(r > 0)
         o["ret"] += r
+        by_day.setdefault(day.get(str(s.get("alert_id")), ""), {"first": [], "below": []})[
+            "first" if g == "first" else "below"].append(r)
     for o in out.values():
         n = o["n"]
         o["win_rate"] = round(o["wins"] / n, 3) if n else None
         o["avg_ret"] = round(o.pop("ret") / n, 4) if n else None
         if not n:
             o.pop("ret", None)
+    # Dec 2, 2026: the three groups above mix days. Optional setups exist only on crowded days (on Nov 20-Dec 1,
+    # washout days whose dips all bounced), while a quiet day has only one or two top picks, so the top picks looked
+    # 30 points behind (65% of 20 against 96%) although on the days that had both they earned more (+2.6% against
+    # +2.1%, ahead on 5 of 6 days). The ranking is judged inside the same day; quiet days are reported apart.
+    f_same, b_same, ahead, days, quiet = [], [], 0, 0, []
+    for d, v in by_day.items():
+        if v["first"] and v["below"]:
+            days += 1
+            f_same += v["first"]
+            b_same += v["below"]
+            ahead += int(np.mean(v["first"]) > np.mean(v["below"]))
+        elif v["first"]:
+            quiet += v["first"]
+
+    def rec(rs):
+        return {"n": len(rs), "wins": sum(r > 0 for r in rs), "win_rate": round(float(np.mean([r > 0 for r in rs])), 3)
+                if rs else None, "avg_ret": round(float(np.mean(rs)), 4) if rs else None}
+    out["same_day"] = {"days": days, "first_ahead_days": ahead, "first": rec(f_same), "below": rec(b_same)}
+    out["quiet_days"] = rec(quiet)
     return out
 
 
@@ -2227,8 +2250,21 @@ def pick_scorecard_line(sc: dict, min_n: int = 10) -> str | None:
     if len(bits) < 2:
         return None
     f, o = sc.get("first") or {}, sc.get("optional") or {}
+    sd, qd = sc.get("same_day") or {}, sc.get("quiet_days") or {}
     tail = ""
-    if f.get("n", 0) >= 30 and o.get("n", 0) >= 30 and f["win_rate"] < o["win_rate"] - 0.05 and f["avg_ret"] < o["avg_ret"]:
+    if sd.get("days"):
+        sf, sb = sd["first"], sd["below"]
+        tail += (f" On the {sd['days']} day(s) with both, the top picks won {100 * sf['win_rate']:.0f}% of {sf['n']} "
+                 f"(average {100 * sf['avg_ret']:+.1f}%) against {100 * sb['win_rate']:.0f}% of {sb['n']} ranked below them "
+                 f"(average {100 * sb['avg_ret']:+.1f}%), ahead on {sd['first_ahead_days']} of {sd['days']} days.")
+        if qd.get("n"):
+            tail += (f" On quiet days with only top picks they won {qd['wins']} of {qd['n']} "
+                     f"(average {100 * qd['avg_ret']:+.1f}%).")
+        # the rule is up for review only when it loses inside the same day, on enough days to mean something
+        if sd["days"] >= 10 and sf["n"] >= 30 and sf["win_rate"] < sb["win_rate"] - 0.05 and sf["avg_ret"] < sb["avg_ret"] \
+                and sd["first_ahead_days"] < sd["days"] / 2:
+            tail += " The top picks are behind the setups ranked below them inside the same days: the ranking rule is up for review."
+    elif f.get("n", 0) >= 30 and o.get("n", 0) >= 30 and f["win_rate"] < o["win_rate"] - 0.05 and f["avg_ret"] < o["avg_ret"]:
         tail = " The top picks are behind the optional ones on both counts: the ranking rule is up for review."
     return "Selection check (every sent setup, graded as if placed): " + "; ".join(bits) + "." + tail
 
@@ -2447,6 +2483,19 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     pl = pick_scorecard_line(picks)
     if pl:
         insights.append(pl)
+    sel_study = None
+    try:  # Dec 2, 2026: the ranking and fill study, every day (measurement only: a failure never costs a review)
+        from . import selection_study as SSY
+        _rows = SSY._rows(alerts, ind)
+        _f = SSY.fills(_rows, ind, fill_rates)
+        _r = SSY.ranking(_rows)
+        sel_study = {"same_day": _r["same_day"], "day_weighted": _r["day_weighted"], "by_rank": _r["by_rank"],
+                     "quiet_days": _r["sparse_days_<=8"], "win_loss_contrast": dict(list(_r["win_loss_contrast"].items())[:8]),
+                     "fills": {k: v for k, v in _f.items() if k != "orders"},
+                     "missed_orders": [{k: o[k] for k in ("day", "ticker", "strategy", "reach", "low_vs_limit_atr",
+                                                          "open_vs_limit_pct")} for o in _f["orders"] if o["owner"] != "filled"][-20:]}
+    except Exception as ex:  # noqa: BLE001
+        sel_study = {"error": repr(ex)[:200]}
     night = None
     try:  # measurement only: a failure here must never cost a review
         night = LL.overnight_watch(ind, alerts, shadow)
@@ -2462,7 +2511,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                "shadow": agg(sh), "live": agg(closed), "by_strategy": by, "worked": worked,
                "didnt_work": didnt, "by_grade": journal_grades, "grade_rules": grade_rules,
                "market_condition": cond_today, "by_condition": by_cond, "all_weather_live": aw_live,
-               "by_pick": picks, "overnight_watch": night,
+               "by_pick": picks, "selection_study": sel_study, "overnight_watch": night,
                "insights": insights or ["No statistically meaningful drift yet."],
                "changes": changes or ["No parameter changes today."], "params_version": P.get("version")}
     try:  # the list the scans cover, checked every day: size by tier, today's additions and removals, its source

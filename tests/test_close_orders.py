@@ -139,6 +139,8 @@ def test_the_tested_fill_rate_is_compared_with_morning_limit_orders_only():
     doc = LL.portfolio_stats(lim + cl, shadow, [], [], "2026-11-19", P, {"MR_STRETCH": 0.64, "ETF_IBS": 1.0})
     o = doc["orders"]
     assert o["placed"] == 16 and o["filled"] == 6
-    assert o["limit_orders"] == {"placed": 10, "filled": 6, "fill_rate": 0.6} and o["close_orders"] == {"placed": 6, "filled": 0}
+    assert {k: o["limit_orders"][k] for k in ("placed", "filled", "fill_rate")} == {"placed": 10, "filled": 6, "fill_rate": 0.6}
+    assert o["close_orders"] == {"placed": 6, "filled": 0}
+    assert o["limit_orders"]["missed_price_never_down"] == 4 and o["limit_orders"]["missed_traded_through"] == 0
     assert o["expected_fill_rate"] == 0.64                       # the morning limits' tested rate, not blended with 100%
     assert not any("Your limit orders filled" in x for x in doc["lessons"])    # 60% vs 64%: nothing to flag

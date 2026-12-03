@@ -262,6 +262,15 @@ def portfolio_stats(alerts: list, shadow: list, trades: list, ledger: list, toda
     # So the comparison with the backtest counts morning limit orders only.
     lim_placed = [a for a in placed if not _at_close(a)]
     lim_filled = [a for a in lim_placed if ostate[a.get("id")] == "filled"]
+    # Dec 2, 2026 (owner: "You should be handling this and optimizing it"): a limit order that did not fill is one of
+    # two things. Either the price never traded below the limit (the grader's "unfilled": the market did not come
+    # back down, nothing to fix in how the order was placed), or it did and the order still did not fill (an
+    # execution miss worth checking). On Dec 2 all 10 misses of 24 orders were the first kind (9 never reached the
+    # limit, 1 only touched it), mostly on rebound days that opened far above the limits, while the review told
+    # the owner to check how the orders went in.
+    lim_missed = [a for a in lim_placed if ostate[a.get("id")] != "filled"]
+    never_down = [a for a in lim_missed if (smap.get(a.get("id")) or {}).get("status") == "unfilled"]
+    exec_miss = [a for a in lim_missed if (smap.get(a.get("id")) or {}).get("status") in ("closed", "open")]
     exp_fill = [float(fill_rates[a.get("strategy")]) for a in lim_placed if fill_rates.get(a.get("strategy")) is not None]
     by_st = {}
     for a in placed:
@@ -277,7 +286,9 @@ def portfolio_stats(alerts: list, shadow: list, trades: list, ledger: list, toda
                    "fill_rate": round(len(filled) / len(placed), 3) if placed else None,
                    "expected_fill_rate": round(float(np.mean(exp_fill)), 3) if exp_fill else None,
                    "limit_orders": {"placed": len(lim_placed), "filled": len(lim_filled),
-                                    "fill_rate": round(len(lim_filled) / len(lim_placed), 3) if lim_placed else None},
+                                    "fill_rate": round(len(lim_filled) / len(lim_placed), 3) if lim_placed else None,
+                                    "missed_price_never_down": len(never_down), "missed_traded_through": len(exec_miss),
+                                    "missed_days": len({str(a.get("valid_for")) for a in never_down})},
                    "close_orders": {"placed": len(placed) - len(lim_placed), "filled": len(filled) - len(lim_filled)},
                    "by_strategy": by_st,
                    "unfilled_through_limit": [{"ticker": a.get("ticker"), "day": a.get("valid_for"), "limit": a.get("entry")}
@@ -344,9 +355,19 @@ def portfolio_stats(alerts: list, shadow: list, trades: list, ledger: list, toda
     lo = o["limit_orders"]
     if lo["placed"] >= 10 and lo["fill_rate"] is not None and o["expected_fill_rate"] is not None \
             and lo["fill_rate"] < o["expected_fill_rate"] - 0.15:
-        lessons.append(f"Your limit orders filled {100 * lo['fill_rate']:.0f}% of the time vs {100 * o['expected_fill_rate']:.0f}% "
-                       f"in the backtest ({lo['placed']} orders). Unfilled orders cost trades, not money; if it persists, "
-                       "check the orders go in before the open at the alert's limit.")
+        nd, ex = lo.get("missed_price_never_down", 0), lo.get("missed_traded_through", 0)
+        head = (f"Your limit orders filled {100 * lo['fill_rate']:.0f}% of the time vs {100 * o['expected_fill_rate']:.0f}% "
+                f"in the backtest ({lo['placed']} orders).")
+        if ex == 0:
+            lessons.append(head + f" Every miss was a price that never traded below the limit ({nd} of "
+                           f"{lo['placed'] - lo['filled']}, on {lo.get('missed_days', 0)} day(s)), and every order whose "
+                           "price traded through filled: the orders are placed right, nothing to change on your side. "
+                           "Unfilled orders cost trades, not money; the desk measures how far each missed price stayed "
+                           "above its limit and tests shallower limits in its research.")
+        else:
+            lessons.append(head + f" {nd} miss(es) were prices that never traded below the limit; {ex} traded through "
+                           "it and still did not fill: check those orders' price and when they went in (see unfilled "
+                           "orders that traded through).")
     sk = doc["skipped"]
     if sk["n"] >= 10 and sk["win_rate"] is not None and sk["win_rate"] >= 0.7:
         lessons.append(f"Setups you skipped won {100 * sk['win_rate']:.0f}% ({sk['n']} setups); trusting A+ setups pays.")
