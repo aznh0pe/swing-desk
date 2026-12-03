@@ -122,9 +122,21 @@ nearing 45% of its size. A warning is a run problem.
   stood empty, by why. Every Saturday the tested setups are replayed through the account in both periods
   (grading.growth_check): one order per free slot against more, other position counts and sizes, a faster top-up
   pace, and where the account has free slots and nothing to place, which is where the research step aims new
-  strategies. What these show is tracked like any weak spot (behind_market, idle_capital, capacity,
-  orders_per_slot, topup_pace). The number of positions, the position size and the risk per trade are the owner's
-  settings: there the desk shows the evidence, never changes them and never advises.
+  strategies. What these show is tracked like any weak spot (behind_market, idle_capital, orders_per_slot,
+  topup_pace).
+- The risk settings are decided by written rules on both periods (the owner, Dec 3, 2026, 12:55 PM: "you're the
+  professional here. use data, research, facts, insights, and everything to factor the best decision"). The rules
+  are in engine/growth.py above risk_verdict and are judged every Saturday on the live book (grading.growth_check,
+  "verdicts" and the last lines of "reading"). Risk per trade moves up only if the next step grew the tested
+  account faster and kept its growth per point of worst drawdown in both periods, and the live record has 100
+  closed trades winning in line with their test (Dec 3: stays at 2%, where that ratio peaks). The position count
+  changes only if another count is faster in both periods (Dec 3: none is). Whole shares stay rounded down
+  (tested Dec 3: rounding up lowered growth per point of drawdown in both periods). The automatic risk step-down
+  needs both alarms only when that is at least as fast in both periods and no more than a point deeper; the weekly
+  run writes its choice to risk.step_down_mode. A scheduled run never changes the owner's settings: when a rule is
+  met it says so as a run problem, the change is made from the Swing Desk chat, and the owner is told what was
+  decided and why. The one input only the owner has is the drawdown he can live with; given one, the desk tests
+  around it.
 - Every alert and position shows its size as a % of the portfolio. On crowded A+ days the best come first with an
   execution order and the rest are optional; optional setups are not kept past a full day after their day.
 - Alerts carry every detail in the email itself; the desk never needs the owner's personal email account and never

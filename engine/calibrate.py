@@ -1201,6 +1201,17 @@ def run_backtest(data_dir, out_dir, split="2022-01-01", strategies=None, log=pri
                 report["grading"].update(ev)
             for line in (ev.get("growth_check") or {}).get("reading") or []:
                 log("growth check: " + line)
+            # Dec 3, 2026: the form of the automatic risk step-down follows this week's both-period test
+            mode = (((ev.get("growth_check") or {}).get("verdicts") or {}).get("step_down") or {}).get("mode")
+            was = (P.get("risk") or {}).get("step_down_mode") or "either"
+            if mode in ("either", "both"):
+                P.setdefault("risk", {})["step_down_mode"] = mode
+                if mode != was:
+                    why = next((x for x in (ev["growth_check"].get("reading") or []) if x.startswith("Risk step-down")), "")
+                    changes.append(("The automatic risk step-down now needs both alarms (the account 8% or more below its peak and "
+                                    "the last 20 trades under 60% winners) before it cuts the size. " if mode == "both" else
+                                    "The automatic risk step-down is back to either alarm (the account 8% or more below its peak, "
+                                    "or the last 20 trades under 60% winners). ") + why)
     except Exception as ex:  # noqa: BLE001  measurement only: never stops the weekly run
         log(f"weekly evidence failed: {ex!r}")
     report["changes"] = changes
@@ -2583,6 +2594,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             if line:
                 insights.append(line)
         growth_flags = GR.flags((acct_doc or {}).get("summary"), idle, port, (P.get("grading") or {}).get("growth_check"), sizing)
+        acct_view["settings_rules_met"] = [f_["title"] + " (" + f_["measure"] + ")" for f_ in growth_flags if f_.get("chat")]
     except Exception as ex:  # noqa: BLE001
         acct_view = {"error": repr(ex)[:200]}
     journal = {"id": day, "date": day, "created_at": now.isoformat(timespec="seconds"),
@@ -2658,6 +2670,12 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         if miss:
             journal["review_check"] = miss
             journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning"), miss] if x)
+        for f_ in growth_flags:                  # a settings rule was met: the chat is told once, when the item opens or reopens
+            it_ = ((ws_doc or {}).get("items") or {}).get(f_.get("key")) or {}
+            if f_.get("chat") and day in (it_.get("first_seen"), it_.get("reopened")):
+                met = f_["title"] + " (" + f_["measure"] + ")"
+                journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning"),
+                                                                 f"Settings check: {met}. Tell Claude in the Swing Desk chat."] if x)
     except Exception as ex:  # noqa: BLE001
         journal["review_check"] = f"could not run: {ex!r}"[:200]
     storage_doc = prev_st = None

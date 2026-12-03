@@ -37,6 +37,8 @@ PLACE_MULTS = (1.0, 1.5, 2.0, 3.0)
 BEHIND_SESSIONS, BEHIND_BY = 20, 0.02          # the account trails SPY by 2+ points over 20+ sessions: a weak spot
 IDLE_MIN, IDLE_WIN = 5, 0.70                   # 5+ A+ setups left without an order on free-slot days, 70%+ won
 PLACE_GAIN = 1.15                              # more orders per free slot grew the tested account 15%+ faster, both periods
+LIVE_MIN_TRADES = 100                          # closed live trades before more risk per trade is even considered
+STEP_DOWN_DD_SLACK = 0.01                      # "both alarms" may not deepen the worst drawdown by more than a point
 
 
 def _d(v) -> str:
@@ -338,14 +340,15 @@ def idle_line(o: dict) -> str | None:
 
 # ----------------------------------------------------------------------------- whole shares on a small account
 SIZING_SESSIONS = 20
-ROUNDING_MIN, ROUNDING_GAP = 15, 0.90      # 15+ alerts whose positions average under 90% of the size the settings ask for
 
 
 def sizing_gap(alerts: list, settings: dict, sessions: list[str], window: int = SIZING_SESSIONS) -> dict:
     """How much smaller the alerts' positions are than the owner's settings ask for, because shares are whole.
     Dec 3, 2026: the tested account sizes every position to the dollar; a real order is whole shares, rounded down
     (1.97 shares wanted is 1 share bought). On the tested 2022-now setups that makes a $5,000 account's positions 12%
-    smaller on average and costs it about 4 points a year; at $25,000 the difference is under 1 point."""
+    smaller on average (28.1 instead of 31.9 points a year); at $25,000 the difference is under 1 point. Measured
+    here for the record, not as a fault: rounding up was tested the same day on both periods and left alone (see the
+    written rules above weekly risk_verdict)."""
     s = settings or {}
     rp, mp = _f(s.get("risk_pct"), 2.0), _f(s.get("max_position_pct"), 14.0)
     first = sessions[-window] if len(sessions) >= window else (sessions[0] if sessions else "")
@@ -374,9 +377,10 @@ def sizing_gap(alerts: list, settings: dict, sessions: list[str], window: int = 
            "median_shares_sent": float(np.median([x[2] for x in rows])), "risk_pct": rp, "max_position_pct": mp, "sessions": window}
     if out["avg_size_vs_settings"] < 0.97:
         out["line"] = (f"Sizing: whole shares made the positions of the last {out['n']} alerts {100 * (1 - out['avg_size_vs_settings']):.0f}% "
-                       f"smaller on average than your {rp:g}% risk and {mp:g}% cap ask for ({_pp(out['quarter_smaller_or_more'], False)} of them "
-                       f"a quarter smaller or more; the middle alert wanted {out['median_shares_wanted']} shares and sent "
-                       f"{out['median_shares_sent']:g}). The tested account figures size every position to the dollar.")
+                       f"smaller on average than your {rp:g}% risk and {mp:g}% cap ask for (the middle alert wanted "
+                       f"{out['median_shares_wanted']} shares and sent {out['median_shares_sent']:g}). That is by design: rounding up was "
+                       "tested on both periods on Dec 3, 2026 and left alone (it put a third to half of the trades above the risk "
+                       "setting and lowered growth per point of drawdown in both); the gap closes as the account grows.")
     return out
 
 
@@ -388,14 +392,16 @@ def _one_per_day(sent: pd.DataFrame) -> pd.DataFrame:
 
 def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.0, max_pos_pct: float = 14.0,
                      place_mult: float | None = 1.0, calendar: pd.Series | None = None, start_capital: float = 5000.0,
-                     fills_by: str = "score", seed: int = 7) -> dict:
+                     fills_by: str = "score", seed: int = 7, step_down: dict | None = None) -> dict:
     """The account day by day on tested setups (filled or not), with the orders it really has to place.
 
     place_mult None: every setup of the day has an order and the best-scored fills are kept (what
     backtest.portfolio assumes). place_mult k: orders go to the first ceil(free slots x k) setups in score order;
     the ones that fill are taken in score order (fills_by "random": in no particular order, since real fills come
     by time of day, not by score) until the slots are full, and the orders still working are cancelled.
-    calendar: market condition per trading day (index: dates), so days without any setup count as days too."""
+    calendar: market condition per trading day (index: dates), so days without any setup count as days too.
+    step_down: the scans' automatic risk step-down (portfolio.GOVERNOR plus "mode": "either" or "both"), replayed
+    on the account's own realised record: its drawdown from its peak and the last `window` closed trades."""
     need = ["signal_date", "ticker", "score", "filled", "ret", "fill", "stop", "exit_date"]
     tr = _one_per_day(sent[[c for c in need + ["stop0"] if c in sent.columns]])
     if tr.empty:
@@ -408,17 +414,31 @@ def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.
     rng = np.random.default_rng(seed)
     capital, open_pos, curve, taken = float(start_capital), [], [], []
     c = {"days": 0, "free_days": 0, "full_days": 0, "idle_no_setup": 0, "slot_empty_days": 0, "empty_setups_left": 0,
-         "orders": 0, "fills": 0, "fills_past_slots": 0, "inv_sum": 0.0, "pos_sum": 0}
+         "orders": 0, "fills": 0, "fills_past_slots": 0, "inv_sum": 0.0, "pos_sum": 0, "down_days": 0}
     by_cond = {}
+    sd, peak, closed, down = step_down or None, float(start_capital), [], False
     for day in days:
         still = []
-        for ex, pnl, dollars in open_pos:
+        for ex, pnl, dollars in sorted(open_pos, key=lambda x: x[0]):
             if ex <= day:
                 capital += pnl
+                peak = max(peak, capital)
+                closed.append(pnl > 0)
                 curve.append((ex, capital))
             else:
                 still.append((ex, pnl, dollars))
         open_pos = still
+        rp = risk_pct
+        if sd:                                             # as portfolio.risk_governor decides it, with its own way back
+            dd_now = (peak - capital) / peak if peak > 0 else 0.0
+            w = int(sd["window"])
+            wr = (sum(closed[-w:]) / w) if len(closed) >= w else None
+            dd_bad = dd_now >= sd["dd_step_down"] or (down and dd_now > sd["dd_restore"])
+            wr_bad = wr is not None and (wr < sd["win_step_down"] or (down and wr < sd["win_restore"]))
+            down = (dd_bad and wr_bad) if sd.get("mode") == "both" else (dd_bad or wr_bad)
+            c["down_days"] += int(down)
+            if down:
+                rp = min(risk_pct, float(sd["floor_pct"]))
         free = max_open - len(open_pos)
         c["days"] += 1
         c["pos_sum"] += len(open_pos)
@@ -449,7 +469,7 @@ def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.
         c["fills_past_slots"] += len(fills) - len(take)
         for r in take:
             risk_ps = r.fill - getattr(r, stop_col)
-            dollars = min(capital * risk_pct / 100 / risk_ps * r.fill, capital * max_pos_pct / 100)
+            dollars = min(capital * rp / 100 / risk_ps * r.fill, capital * max_pos_pct / 100)
             pnl = dollars * r.ret
             open_pos.append((r.exit_date, pnl, dollars))
             taken.append((day, r.ret, pnl))
@@ -474,6 +494,7 @@ def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.
             "avg_invested": round(c["inv_sum"] / n, 4), "avg_positions": round(c["pos_sum"] / n, 2),
             "free_slot_days": round(c["free_days"] / n, 4), "idle_no_setup_days": round(c["idle_no_setup"] / n, 4),
             "slot_left_empty_days": round(c["slot_empty_days"] / n, 4),
+            "stepped_down_days": round(c["down_days"] / n, 4) if sd else None,
             "empty_while_setups_had_no_order": round(c["empty_setups_left"] / c["slot_empty_days"], 4) if c["slot_empty_days"] else None,
             "by_condition": {k: {"days": v["days"], "free_slot_days": round(v["free_days"] / v["days"], 4),
                                  "idle_no_setup_days": round(v["idle_no_setup"] / v["days"], 4),
@@ -556,8 +577,16 @@ def weekly_check(all_tr: pd.DataFrame, split, sc: float, pw: float, acct: dict |
                 continue
             r = placement_replay(f, place_mult=1.0, **kw)
             rows.append({"per_weekday": int(n), **{x: r.get(x) for x in ("trades", "win_rate", "cagr", "max_dd", "avg_invested", "avg_positions")}})
-        out["periods"][name] = {"placement": place, "settings": grid, "pace": rows, "room_by_condition": base.get("by_condition")}
-    out["reading"] = reading(out)
+        from .portfolio import GOVERNOR
+        sd_rows = []
+        for mode in ("off", "either", "both"):
+            r = base if mode == "off" else placement_replay(sub, place_mult=1.0, step_down={**GOVERNOR, "mode": mode}, **kw)
+            sd_rows.append({"mode": mode, **{x: r.get(x) for x in ("trades", "cagr", "max_dd", "stepped_down_days")}})
+        out["periods"][name] = {"placement": place, "settings": grid, "pace": rows, "step_down": sd_rows,
+                                "room_by_condition": base.get("by_condition")}
+    full = {k: v for k, v in (("risk", risk_verdict(out)), ("step_down", step_down_verdict(out))) if v}
+    out["reading"] = reading(out) + [v["sentence"] for v in full.values()]
+    out["verdicts"] = {k: {x: y for x, y in v.items() if x not in ("rows", "sentence")} for k, v in full.items()}
     return out
 
 
@@ -610,6 +639,83 @@ def reading(chk: dict) -> list:
     return out
 
 
+# ----------------------------------------------------------------------------- the written rules for the risk settings
+# Dec 3, 2026, 12:55 PM. The owner, on the two things the desk had left to him (risk per trade, whole-share rounding):
+# "you're the professional here. use data, research, facts, insights, and everything to factor the best decision".
+# So these are decided by rules written down here and judged on both periods, never by a hunch and never by one period:
+#   * risk per trade moves up only when the next step (1.5x the setting) grew the tested account faster AND kept at
+#     least as much growth per point of worst drawdown in BOTH periods, and the live record has LIVE_MIN_TRADES closed
+#     trades winning in line with their test. On Dec 3 (Nov 14 book) 3% against 2% gave 13.2% / 47.9% a year against
+#     12.5% / 36.6%, with growth per point of drawdown down from 0.64 to 0.52 and from 4.98 to 4.36: it stays at 2%,
+#     which is where that ratio peaks since 2022 (4.60 at 1.5%, 4.74 at 2.5%) and where growth flattens before it;
+#   * whole shares stay rounded down: rounding up when the risk stayed within 1.15x the setting added 0.2 and 1.6 points
+#     a year on a $5,000 account, deepened the worst drawdown in both periods, lowered growth per point of drawdown in
+#     both (1.36 to 1.32, 4.43 to 4.03) and put 35% and 52% of the trades above the risk setting;
+#   * the automatic risk step-down needs BOTH alarms only when that grows the tested account at least as fast as either
+#     alarm in both periods without a worst drawdown more than a point deeper; the weekly run decides it on the live book.
+def _per_dd(g, dd):
+    return round(g / abs(dd), 2) if g is not None and dd and abs(dd) > 1e-9 else None
+
+
+def risk_verdict(chk: dict | None) -> dict | None:
+    """Does the tested record support more risk per trade? The tested half of the written rule, both periods."""
+    ps = (chk or {}).get("periods") or {}
+    rows = {}
+    for name in ("2008-2021", "2022-now"):
+        grid = (ps.get(name) or {}).get("settings") or []
+        y = _row(grid, "yours", True)
+        ups = [g for g in grid if y and not g.get("yours") and g.get("max_open") == y.get("max_open")
+               and g.get("max_position_pct") == y.get("max_position_pct") and (g.get("risk_pct") or 0) > (y.get("risk_pct") or 0)]
+        if not y or not ups:
+            return None
+        up = min(ups, key=lambda g: g["risk_pct"])
+        a, b = _per_dd(y.get("cagr"), y.get("max_dd")), _per_dd(up.get("cagr"), up.get("max_dd"))
+        if a is None or b is None:
+            return None
+        rows[name] = {"risk": y["risk_pct"], "growth": y["cagr"], "worst_drawdown": y["max_dd"], "per_drawdown": a,
+                      "up_risk": up["risk_pct"], "up_growth": up["cagr"], "up_worst_drawdown": up["max_dd"], "up_per_drawdown": b}
+    r1, r2 = rows["2008-2021"], rows["2022-now"]
+    faster = all(r["up_growth"] > r["growth"] for r in rows.values())
+    kept = all(r["up_per_drawdown"] >= r["per_drawdown"] for r in rows.values())
+    nums = (f"at {r1['up_risk']:g}% the tested account grew {100 * r1['up_growth']:.1f}% / {100 * r2['up_growth']:.1f}% a year "
+            f"(2008-2021 / 2022-now) against {100 * r1['growth']:.1f}% / {100 * r2['growth']:.1f}%, with growth per point of worst "
+            f"drawdown at {r1['up_per_drawdown']} / {r2['up_per_drawdown']} against {r1['per_drawdown']} / {r2['per_drawdown']}")
+    if faster and kept:
+        sent = (f"Risk per trade: {nums}. The tested half of the rule for a step up is met; it also needs {LIVE_MIN_TRADES} "
+                "closed live trades winning in line with their test, and is decided from the Swing Desk chat.")
+    else:
+        sent = (f"Risk per trade stays at {r1['risk']:g}%: {nums}. A step up needs faster growth and at least as much growth per "
+                f"point of drawdown in both periods, and {LIVE_MIN_TRADES} closed live trades winning in line with their test.")
+    return {"step_up_passes_the_test": bool(faster and kept), "faster_in_both": bool(faster),
+            "growth_per_drawdown_kept_in_both": bool(kept), "live_trades_needed": LIVE_MIN_TRADES, "rows": rows, "sentence": sent}
+
+
+def step_down_verdict(chk: dict | None) -> dict | None:
+    """Which form of the automatic risk step-down the tested record supports: "both" alarms only when it grew the
+    account at least as fast as "either" in both periods and its worst drawdown is no more than a point deeper."""
+    ps = (chk or {}).get("periods") or {}
+    rows = {}
+    for name in ("2008-2021", "2022-now"):
+        by = {r.get("mode"): r for r in (ps.get(name) or {}).get("step_down") or []}
+        if not {"off", "either", "both"} <= set(by) or any(by[m].get("cagr") is None or by[m].get("max_dd") is None for m in by):
+            return None
+        rows[name] = by
+    ok = all(r["both"]["cagr"] >= r["either"]["cagr"] and r["both"]["max_dd"] >= r["either"]["max_dd"] - STEP_DOWN_DD_SLACK
+             for r in rows.values())
+    a, b = rows["2008-2021"], rows["2022-now"]
+
+    def two(m, k, pct=True):
+        return f"{100 * a[m][k]:.1f}% / {100 * b[m][k]:.1f}%"
+    sent = (f"Risk step-down (2008-2021 / 2022-now): with either alarm the tested account grew {two('either', 'cagr')} a year "
+            f"(worst drawdown {two('either', 'max_dd')}); needing both alarms {two('both', 'cagr')} ({two('both', 'max_dd')}); "
+            f"with no step-down {two('off', 'cagr')} ({two('off', 'max_dd')}). "
+            + ("Both alarms it is: at least as fast in both periods, and no more than a point deeper." if ok else
+               "Either alarm stays: needing both did not hold in both periods."))
+    return {"mode": "both" if ok else "either", "rows": {n: {m: {k: r[m].get(k) for k in ("cagr", "max_dd", "stepped_down_days")}
+                                                             for m in ("off", "either", "both")} for n, r in rows.items()},
+            "sentence": sent}
+
+
 def pace_gain(chk: dict | None) -> dict | None:
     """Did a faster top-up pace grow the tested account 15%+ faster in BOTH periods, without a drawdown more than 3
     points deeper or a win rate more than 2 points lower in either? (The desk's own rule, so a pass is tested work
@@ -630,6 +736,27 @@ def pace_gain(chk: dict | None) -> dict | None:
                 and (more.get("win_rate") or 0) >= (one.get("win_rate") or 0) - 0.02
         if ok and best is None:
             best = {"per_weekday": n, "rows": rows}
+    return best
+
+
+def more_positions(chk: dict | None) -> dict | None:
+    """A larger position count (at the same total) that grew the tested account faster than the settings in BOTH
+    periods without a worst drawdown more than 3 points deeper in either; None when there is none."""
+    ps = (chk or {}).get("periods") or {}
+    a, b = (ps.get("2008-2021") or {}).get("settings") or [], (ps.get("2022-now") or {}).get("settings") or []
+    ya, yb = _row(a, "yours", True), _row(b, "yours", True)
+    if not ya or not yb:
+        return None
+    best = None
+    for g in b:
+        ga = _same(a, g)
+        if g.get("yours") or not ga or g.get("risk_pct") != yb.get("risk_pct") or (g.get("max_open") or 0) <= (yb.get("max_open") or 0):
+            continue
+        if (g.get("cagr") or -9) > (yb.get("cagr") or -9) and (ga.get("cagr") or -9) > (ya.get("cagr") or -9) \
+                and (g.get("max_dd") or -9) >= (yb.get("max_dd") or 0) - 0.03 and (ga.get("max_dd") or -9) >= (ya.get("max_dd") or 0) - 0.03:
+            if best is None or g["cagr"] > best["b"]:
+                best = {"max_open": g["max_open"], "max_position_pct": g["max_position_pct"], "a": ga["cagr"], "b": g["cagr"],
+                        "ya": ya["cagr"], "yb": yb["cagr"]}
     return best
 
 
@@ -679,15 +806,11 @@ def room_brief(chk: dict | None, live: dict | None) -> dict:
 # ----------------------------------------------------------------------------- what the daily review flags
 def flags(acct_summary: dict | None, idle: dict | None, port: dict | None, growth_check: dict | None,
           sizing: dict | None = None) -> list:
-    """Weak spots and unused opportunities in the account's growth, each {key, title, measure, kind}."""
+    """Weak spots and unused opportunities in the account's growth, each {key, title, measure, kind}. An item with
+    "chat": True is a settings decision whose written rule has just been met: it is made from the Swing Desk chat.
+    Whole-share rounding (`sizing`) is measured but never flagged: it was tested and decided on Dec 3, 2026."""
     out = []
     s, i, p = acct_summary or {}, idle or {}, port or {}
-    z = sizing or {}
-    if (z.get("n") or 0) >= ROUNDING_MIN and (z.get("avg_size_vs_settings") or 1) <= ROUNDING_GAP:
-        out.append({"key": "share_rounding", "kind": "opportunity", "title": "Whole shares make positions smaller than the settings ask for",
-                    "measure": f"{100 * (1 - z['avg_size_vs_settings']):.0f}% smaller on average over {z['n']} alerts "
-                               f"({_pp(z.get('quarter_smaller_or_more'), False)} a quarter smaller or more); sizes are rounded down to "
-                               "whole shares, and how far a size may round up is the owner's risk setting"})
     if (s.get("sessions") or 0) >= BEHIND_SESSIONS and s.get("ahead") is not None and s["ahead"] <= -BEHIND_BY:
         inv = (s.get("invested") or {}).get("avg")
         out.append({"key": "behind_market", "kind": "weak spot", "title": "The account trails SPY over the same days",
@@ -700,11 +823,24 @@ def flags(acct_summary: dict | None, idle: dict | None, port: dict | None, growt
                                + (f", about {_pp(i['account_effect'])} of the account" if i.get("account_effect") else "")
                                + (f"; {i['orders_never_reached']} placed orders never reached" if i.get("orders_never_reached") else "")})
     b, w = p.get("beyond_slots") or {}, p.get("within_slots") or {}
+    more = more_positions(growth_check)
     if (b.get("n") or 0) >= 15 and (w.get("n") or 0) >= 15 and b.get("win_rate") is not None and w.get("win_rate") is not None \
-            and b["win_rate"] >= w["win_rate"] and (b.get("avg_ret") or 0) > 0.005:
-        out.append({"key": "capacity", "kind": "opportunity", "title": "Setups ranked beyond the free slots win as often as the ones inside them",
-                    "measure": f"{_pp(b['win_rate'], False)} of {b['n']} beyond the slots ({_pp(b.get('avg_ret'))}) vs "
-                               f"{_pp(w['win_rate'], False)} of {w['n']} inside them"})
+            and b["win_rate"] >= w["win_rate"] and (b.get("avg_ret") or 0) > 0.005 and more:
+        # live setups beyond the slots win as often, AND the tested account grew faster with more positions in both
+        # periods: only then is the position count worth a decision (Dec 3, 2026: 10 at 9.8% was not faster in either)
+        out.append({"key": "capacity", "kind": "opportunity", "chat": True,
+                    "title": "More positions at a smaller size grew the tested account faster in both periods",
+                    "measure": f"{more['max_open']} positions at {more['max_position_pct']:g}%: {100 * more['a']:.1f}% / {100 * more['b']:.1f}% a year "
+                               f"(2008-2021 / 2022-now) vs {100 * more['ya']:.1f}% / {100 * more['yb']:.1f}% for the settings; live, setups beyond "
+                               f"the slots won {_pp(b['win_rate'], False)} of {b['n']} vs {_pp(w['win_rate'], False)} of {w['n']} inside them"})
+    rv = ((growth_check or {}).get("verdicts") or {}).get("risk") or {}
+    rz = p.get("realized") or {}
+    if rv.get("step_up_passes_the_test") and (rz.get("n") or 0) >= int(rv.get("live_trades_needed") or LIVE_MIN_TRADES) \
+            and rz.get("win_rate") is not None and rz.get("expected_win_rate") and rz["win_rate"] >= rz["expected_win_rate"] - 0.02:
+        out.append({"key": "risk_per_trade", "kind": "opportunity", "chat": True,
+                    "title": "The written rule for more risk per trade is met",
+                    "measure": f"tested: faster and at least as much growth per point of drawdown in both periods; live: {rz['n']} closed "
+                               f"trades won {_pp(rz['win_rate'], False)} vs {_pp(rz['expected_win_rate'], False)} expected"})
     g = placement_gain(growth_check)
     if g:
         r1, r2 = g["rows"]["2008-2021"], g["rows"]["2022-now"]

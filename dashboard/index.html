@@ -377,6 +377,12 @@ const RUN_PLAN = [
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Dec 3, 2026: the note under the desk settings follows the live rules: the form of the risk step-down the weekly
+// test chose (params risk.step_down_mode) and its verdict on risk per trade (grading.growth_check.reading).
+const deskParams = () => S.params?.params || S.params || {};
+const stepDownBoth = () => deskParams()?.risk?.step_down_mode === "both";
+const riskRuleNote = () => (deskParams()?.grading?.growth_check?.reading || []).find((x) => String(x).startsWith("Risk per trade"))
+  || "Tested on 2008-2021 and 2022-now on Dec 3, 2026: 2% is where extra risk stopped paying (at 3% the account grew 13.2% and 47.9% a year against 12.5% and 36.6%, with worst drawdowns of -25.2% and -11.0% against -19.4% and -7.3%). Re-tested every Saturday.";
 // news checks: the word "caution" in red and bold (only the word), wherever it appears
 const hiCaution = (v) => esc(v).replace(/\bcaution\b/gi, (w) => `<b class="caution-word">${w}</b>`);
 // scan digests are written for email ("🔴 **caution**"): show them here with the same red, bold word
@@ -1451,7 +1457,7 @@ function viewFunds() {
     <label class="f" for="sMax">Max open positions<input id="sMax" type="number" min="1" max="15" step="1" value="${esc(st.max_open_positions)}"></label>
     <label class="f" for="sRisk">Risk per trade (% of capital)<input id="sRisk" type="number" min="0.25" max="3" step="0.05" value="${esc(st.risk_pct)}"></label>
     <label class="f" for="sPos">Max position size (% of capital)<input id="sPos" type="number" min="5" max="60" step="1" value="${esc(st.max_position_pct)}"></label>
-  </div><div><button class="btn primary" type="submit">Save settings</button> <span class="small muted">Risk per trade is the loss if the stop fills. Set to 2% (Nov 7): same win rate as 1.25%, about +9.6%/yr vs +6% in the 2008–26 simulation, worst drawdown −10.8% vs −6.8%. The scans step it down to 1.25% by themselves while the account is more than 8% below its peak or the last 20 trades won under 60%, and restore it once recovered.</span></div></form></section>`;
+  </div><div><button class="btn primary" type="submit">Save settings</button> <span class="small muted">Risk per trade is the loss if the stop fills. ${esc(riskRuleNote())} The scans step it down to 1.25% by themselves while the account is more than 8% below its peak ${stepDownBoth() ? "and" : "or"} the last 20 trades won under 60%, and restore it once recovered.</span></div></form></section>`;
   return html;
 }
 

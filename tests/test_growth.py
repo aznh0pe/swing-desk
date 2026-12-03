@@ -192,19 +192,19 @@ def test_what_the_account_shows_is_tracked_as_work_weak_spots_and_opportunities_
             "account_effect": 0.011, "orders_never_reached": 4}
     port = {"beyond_slots": {"n": 40, "win_rate": 0.95, "avg_ret": 0.02}, "within_slots": {"n": 20, "win_rate": 0.85, "avg_ret": 0.02}}
     fl = GR.flags(acct, idle, port, None)
-    assert {f["key"]: f["kind"] for f in fl} == {"behind_market": "weak spot", "idle_capital": "opportunity", "capacity": "opportunity"}
+    # setups beyond the slots winning as often is not a flag by itself: the position count is decided by its written rule
+    assert {f["key"]: f["kind"] for f in fl} == {"behind_market": "weak spot", "idle_capital": "opportunity"}
     assert "31% invested on average" in fl[0]["measure"] and "6 of 6 won" in fl[1]["measure"]
     assert GR.flags(dict(acct, sessions=10), dict(idle, graded=3), {}, None) == []      # too little to call anything
     found = W.detect({}, {}, {}, {}, {}, None, today=dt.date(2026, 12, 3), extra={"growth_flags": fl})
-    assert [f["key"] for f in found] == ["behind_market", "idle_capital", "capacity"] and found[1]["kind"] == "opportunity"
+    assert [f["key"] for f in found] == ["behind_market", "idle_capital"] and found[1]["kind"] == "opportunity"
     doc, s = W.update(None, found, dt.date(2026, 12, 3))
     assert doc["items"]["idle_capital"]["kind"] == "opportunity" and all(i["needs_study"] for i in s["open"])
     assert "Weak spots the desk is working on: The account trails SPY" in s["line"]
-    assert "Opportunities the desk is working on: Setups ranked beyond the free slots" in s["line"]
-    assert "; A+ setups filled on paper while a slot stood empty (" in s["line"]
-    W.act(doc, "capacity", "10 positions at 9.8% grew the tested account no faster in either period", "evidence shown, the setting is the owner's",
+    assert "Opportunities the desk is working on: A+ setups filled on paper while a slot stood empty (" in s["line"]
+    W.act(doc, "idle_capital", "6 of 6 left without an order won; 4 placed orders never reached their limit", "an own design for quiet days was tested today",
           "monitoring", "2026-12-15", dt.datetime(2026, 12, 3, 15, 30))
-    assert [i["needs_study"] for i in W.summary(doc, "2026-12-03")["open"] if i["key"] == "capacity"] == [False]
+    assert [i["needs_study"] for i in W.summary(doc, "2026-12-03")["open"] if i["key"] == "idle_capital"] == [False]
 
 
 def test_the_top_up_pace_option_leaves_the_live_rule_as_it_was():
@@ -260,9 +260,9 @@ def test_whole_share_rounding_is_measured_against_what_the_settings_ask_for():
     z = GR.sizing_gap(alerts, SET | {"max_position_pct": 14}, DAYS)
     assert z["n"] == 20 and z["avg_size_vs_settings"] == pytest.approx((1 / 1.975 + 1.0) / 2, abs=0.005)   # the capped $50 stock is exact
     assert z["quarter_smaller_or_more"] == 0.5 and "25% smaller on average" in z["line"] and "2% risk and 14% cap" in z["line"]
-    fl = {f["key"]: f for f in GR.flags(None, None, None, None, z)}
-    assert fl["share_rounding"]["kind"] == "opportunity" and "the owner's risk setting" in fl["share_rounding"]["measure"]
-    assert GR.flags(None, None, None, None, dict(z, n=5)) == [] and GR.sizing_gap([], SET, DAYS) == {"n": 0}
+    # measured and said, never flagged: rounding up was tested on both periods on Dec 3, 2026 and left alone
+    assert "That is by design: rounding up was tested on both periods on Dec 3, 2026 and left alone" in z["line"]
+    assert GR.flags(None, None, None, None, z) == [] and GR.sizing_gap([], SET, DAYS) == {"n": 0}
     # alerts sized before the settings last changed are left out; an alert that carries its own "shares_wanted" is exact
     assert GR.sizing_gap([dict(a, created_at="2026-11-04T14:00:00-08:00") for a in alerts], SET | {"updated_at": "2026-11-04T05:00:00Z"}, DAYS) == {"n": 0}
     own = GR.sizing_gap([dict(a, created_at="2026-11-04T14:00:00-08:00", shares_wanted=2.0) for a in alerts[:10]], SET | {"updated_at": "2026-11-04"}, DAYS)
@@ -271,4 +271,107 @@ def test_whole_share_rounding_is_measured_against_what_the_settings_ask_for():
     sz = size_position(214.03, 163.40, 5000.0, 5000.0, {"risk": {"risk_pct": 2.0, "max_position_pct": 14.0}}, 80.0, {"risk_pct": 2, "max_position_pct": 14})
     assert sz["shares"] == 1 and sz["shares_wanted"] == 1.975                 # ILMN, Nov 10: half the size the settings ask for
     exact = GR.sizing_gap([al(i, 50.0, 45.0, 14) for i in range(20)], SET | {"max_position_pct": 14}, DAYS)
-    assert exact["avg_size_vs_settings"] == pytest.approx(1.0, abs=0.005) and "line" not in exact and GR.flags(None, None, None, None, exact) == []
+    assert exact["avg_size_vs_settings"] == pytest.approx(1.0, abs=0.005) and "line" not in exact
+
+
+def _grid(y, up, more=None):
+    rows = [{"max_open": 7, "max_position_pct": 14.0, "risk_pct": 2.0, "yours": True, "cagr": y[0], "max_dd": y[1]},
+            {"max_open": 7, "max_position_pct": 14.0, "risk_pct": 1.0, "yours": False, "cagr": y[0] / 2, "max_dd": y[1] / 2},
+            {"max_open": 7, "max_position_pct": 14.0, "risk_pct": 3.0, "yours": False, "cagr": up[0], "max_dd": up[1]}]
+    if more:
+        rows.append({"max_open": 10, "max_position_pct": 9.8, "risk_pct": 2.0, "yours": False, "cagr": more[0], "max_dd": more[1]})
+    return rows
+
+
+def _sd(off, either, both):
+    return [{"mode": m, "cagr": v[0], "max_dd": v[1], "stepped_down_days": 0.1} for m, v in (("off", off), ("either", either), ("both", both))]
+
+
+def test_the_risk_settings_are_decided_by_written_rules_on_both_periods():
+    """The owner, Dec 3, 2026, 12:55 PM: "you're the professional here. use data ... to factor the best decision"."""
+    # Dec 3 on the Nov 14 book: 3% grew faster in both periods, but growth per point of drawdown fell in both: it stays
+    dec3 = {"periods": {"2008-2021": {"settings": _grid((0.125, -0.194), (0.132, -0.252), (0.105, -0.230)),
+                                      "step_down": _sd((0.125, -0.194), (0.099, -0.187), (0.119, -0.187))},
+                        "2022-now": {"settings": _grid((0.366, -0.073), (0.479, -0.110), (0.378, -0.107)),
+                                     "step_down": _sd((0.366, -0.073), (0.349, -0.070), (0.366, -0.073))}}}
+    rv = GR.risk_verdict(dec3)
+    assert (rv["step_up_passes_the_test"], rv["faster_in_both"], rv["growth_per_drawdown_kept_in_both"]) == (False, True, False)
+    assert rv["sentence"].startswith("Risk per trade stays at 2%: at 3% the tested account grew 13.2% / 47.9% a year")
+    assert "0.52 / 4.35 against 0.64 / 5.01" in rv["sentence"] and rv["live_trades_needed"] == 100
+    assert GR.more_positions(dec3) is None                                    # 10 positions: slower before 2022
+    sv = GR.step_down_verdict(dec3)
+    assert sv["mode"] == "both" and "Both alarms it is" in sv["sentence"] and "9.9% / 34.9%" in sv["sentence"]
+    port = {"realized": {"n": 26, "win_rate": 0.88, "expected_win_rate": 0.78}, "beyond_slots": {"n": 40, "win_rate": 0.95, "avg_ret": 0.02},
+            "within_slots": {"n": 20, "win_rate": 0.85, "avg_ret": 0.02}}
+    assert GR.flags(None, None, port, {**dec3, "verdicts": {"risk": rv}}) == []   # nothing to decide: every rule says stay
+    # a book where more risk also keeps its growth per point of drawdown: the tested half passes, the live half needs 100 trades
+    ok = {"periods": {"2008-2021": {"settings": _grid((0.10, -0.20), (0.16, -0.30), (0.12, -0.21)), "step_down": _sd((0.10, -0.20), (0.09, -0.17), (0.095, -0.20))},
+                      "2022-now": {"settings": _grid((0.30, -0.10), (0.46, -0.15), (0.33, -0.11)), "step_down": _sd((0.30, -0.10), (0.29, -0.09), (0.30, -0.10))}}}
+    rv2 = GR.risk_verdict(ok)
+    assert rv2["step_up_passes_the_test"] and "decided from the Swing Desk chat" in rv2["sentence"]
+    chk = {**ok, "verdicts": {"risk": {k: v for k, v in rv2.items() if k not in ("rows", "sentence")}}}
+    assert [f["key"] for f in GR.flags(None, None, port, chk)] == ["capacity"]   # 26 live trades: the risk rule is not met yet
+    fl = GR.flags(None, None, dict(port, realized={"n": 120, "win_rate": 0.80, "expected_win_rate": 0.78}), chk)
+    assert [(f["key"], f.get("chat")) for f in fl] == [("capacity", True), ("risk_per_trade", True)]
+    assert "10 positions at 9.8%: 12.0% / 33.0% a year (2008-2021 / 2022-now) vs 10.0% / 30.0%" in fl[0]["measure"]
+    # live trades winning well under their test never open it
+    assert [f["key"] for f in GR.flags(None, None, dict(port, realized={"n": 120, "win_rate": 0.70, "expected_win_rate": 0.78}), chk)] == ["capacity"]
+    # the step-down: "both" three points deeper in one period is not a pass
+    assert GR.step_down_verdict(ok)["mode"] == "either" and "Either alarm stays" in GR.step_down_verdict(ok)["sentence"]
+    assert GR.risk_verdict({"periods": {"2022-now": dec3["periods"]["2022-now"]}}) is None and GR.step_down_verdict({}) is None
+    src = (ROOT / "engine" / "calibrate.py").read_text()
+    assert 'P.setdefault("risk", {})["step_down_mode"] = mode' in src                # the weekly run writes its choice
+    assert 'f"Settings check: {met}. Tell Claude in the Swing Desk chat."' in src        # a met rule reaches the chat, never changes a setting
+    assert 'if f_.get("chat") and day in (it_.get("first_seen"), it_.get("reopened")):' in src   # once, when it opens or reopens
+    rb = (ROOT / "engine" / "runbook.py").read_text()
+    assert "The risk settings are decided by written rules on both periods" in rb and "A scheduled run never changes the owner's settings" in rb
+
+
+def test_the_step_down_is_replayed_the_way_the_scans_apply_it():
+    from engine.portfolio import GOVERNOR
+    days = pd.bdate_range("2024-01-02", periods=60)
+    # 30 losing days in a row (each -5% on a stop 10% away), then winners
+    sent = pd.DataFrame([_sig(d, 0, 80, ret=-0.05 if i < 30 else 0.03, hold=1) for i, d in enumerate(days)])
+    kw = dict(max_open=2, risk_pct=2.0, max_pos_pct=50.0, place_mult=1.0)
+    off = GR.placement_replay(sent, **kw)
+    either = GR.placement_replay(sent, step_down={**GOVERNOR, "mode": "either"}, **kw)
+    both = GR.placement_replay(sent, step_down={**GOVERNOR, "mode": "both"}, **kw)
+    assert off["stepped_down_days"] is None and off["trades"] == either["trades"] == both["trades"] == 60
+    # 20 closed losers trip the win-rate alarm first; the drawdown alarm follows at 8% below the peak
+    assert either["stepped_down_days"] > both["stepped_down_days"] > 0
+    assert either["max_dd"] > both["max_dd"] > off["max_dd"]                    # the earlier the cut, the shallower this fall
+    # the weekly check carries the three forms and both verdicts (a book with losing stretches in both periods)
+    mixed = pd.DataFrame([_sig(d, 0, 80, ret=-0.05 if i % 20 < 6 else 0.03, hold=1)
+                          for start in ("2015-01-05", "2024-01-02") for i, d in enumerate(pd.bdate_range(start, periods=120))])
+    chk = GR.weekly_check(mixed, "2022-01-01", 50, 0.76, {"max_open": 2, "risk_pct": 2.0, "max_position_pct": 50.0})
+    p = chk["periods"]["2022-now"]
+    assert [r["mode"] for r in p["step_down"]] == ["off", "either", "both"]
+    assert chk["verdicts"]["step_down"]["mode"] in ("either", "both") and set(chk["verdicts"]["risk"]) == {
+        "step_up_passes_the_test", "faster_in_both", "growth_per_drawdown_kept_in_both", "live_trades_needed"}
+    assert chk["reading"][-1].startswith("Risk step-down (2008-2021 / 2022-now)") and chk["reading"][-2].startswith("Risk per trade")
+    # a book that never loses has no drawdown to judge by: no risk verdict, and nothing breaks
+    calm = GR.weekly_check(_book(True), "2022-01-01", 50, 0.76, {"max_open": 2, "risk_pct": 2.0, "max_position_pct": 50.0})
+    assert "risk" not in calm["verdicts"] and calm["verdicts"]["step_down"]["mode"] == "both"
+
+
+def test_the_scans_step_down_follows_the_mode_the_weekly_test_chose():
+    from engine.portfolio import risk_governor, step_down_mode
+    led = {"i": {"doc": {"type": "initial", "amount": 5000, "date": "2026-11-05"}},
+           "l": {"doc": {"type": "pnl", "amount": -450, "date": "2026-12-01"}}}
+    losing = {f"t{i}": {"doc": {"status": "closed", "entry_price": 100, "exit_price": 101 if i < 11 else 99, "exit_date": f"2026-12-{i + 1:02d}"}}
+              for i in range(20)}
+    st = {"settings": {"risk_pct": 2.0}, "trades": {}, "ledger": led, "learning": {}}
+    assert step_down_mode(st, st["settings"]) == "either" and risk_governor(st, 4550, st["settings"])["risk_pct"] == 1.25
+    both = dict(st, params_doc={"params": {"risk": {"step_down_mode": "both"}}})
+    g = risk_governor(both, 4550, both["settings"])                            # 9% below the peak, no losing streak: full size
+    assert g["risk_pct"] == 2.0 and not g["stepped_down"] and g["mode"] == "both"
+    assert "one alarm is on, drawdown 9.0% from the account's peak: the step-down needs both" in g["reason"]
+    g = risk_governor(dict(both, trades=losing), 4550, both["settings"])       # both alarms: stepped down
+    assert g["risk_pct"] == 1.25 and g["stepped_down"] and "drawdown 9.0%" in g["reason"] and "won 55%" in g["reason"]
+    assert "once the drawdown is under 4% or the last 20 trades win 65%+" in g["reason"]
+    # the owner's own setting overrides the weekly choice
+    mine = dict(both, settings={"risk_pct": 2.0, "governor": {"mode": "either"}})
+    assert risk_governor(mine, 4550, mine["settings"])["risk_pct"] == 1.25
+    page = (ROOT / "dashboard" / "index.html").read_text()
+    assert '${stepDownBoth() ? "and" : "or"} the last 20 trades won under 60%' in page and "${esc(riskRuleNote())}" in page
+    assert 'const stepDownBoth = () => deskParams()?.risk?.step_down_mode === "both";' in page

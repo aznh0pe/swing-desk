@@ -75,17 +75,34 @@ def risk_governor(state: dict, capital: float, settings: dict) -> dict:
     recent = closed[-int(g["window"]):]
     wr = (sum(1 for t in recent if float(t["exit_price"]) > float(t["entry_price"])) / len(recent)) if len(recent) >= int(g["window"]) else None
     was_down = bool((state.get("learning", {}).get("governor") or {}).get("doc", {}).get("stepped_down"))
+    mode = step_down_mode(state, settings)
     reasons = []
     if dd >= g["dd_step_down"] or (was_down and dd > g["dd_restore"]):
         reasons.append(f"drawdown {100 * dd:.1f}% from the account's peak")
     if wr is not None and (wr < g["win_step_down"] or (was_down and wr < g["win_restore"])):
         reasons.append(f"last {len(recent)} trades won {100 * wr:.0f}%")
-    if reasons:
-        return {"risk_pct": floor, "full_pct": full, "stepped_down": True, "drawdown": round(dd, 4), "trailing_win": wr,
-                "reason": "stepped down to %.2f%% (%s); back to %.2f%% once the drawdown is under %d%% and the last %d trades win %d%%+"
-                % (floor, "; ".join(reasons), full, round(100 * g["dd_restore"]), g["window"], round(100 * g["win_restore"]))}
-    return {"risk_pct": full, "full_pct": full, "stepped_down": False, "drawdown": round(dd, 4), "trailing_win": wr,
-            "reason": "full size: drawdown %.1f%% from peak%s" % (100 * dd, f", last {len(recent)} trades won {100 * wr:.0f}%" if wr is not None else "")}
+    if reasons and (mode != "both" or len(reasons) == 2):
+        return {"risk_pct": floor, "full_pct": full, "stepped_down": True, "drawdown": round(dd, 4), "trailing_win": wr, "mode": mode,
+                "reason": "stepped down to %.2f%% (%s); back to %.2f%% once the drawdown is under %d%% %s the last %d trades win %d%%+"
+                % (floor, "; ".join(reasons), full, round(100 * g["dd_restore"]), "or" if mode == "both" else "and", g["window"],
+                   round(100 * g["win_restore"]))}
+    return {"risk_pct": full, "full_pct": full, "stepped_down": False, "drawdown": round(dd, 4), "trailing_win": wr, "mode": mode,
+            "reason": "full size: drawdown %.1f%% from peak%s" % (100 * dd, f", last {len(recent)} trades won {100 * wr:.0f}%" if wr is not None else "")
+                      + (f" (one alarm is on, {reasons[0]}: the step-down needs both)" if reasons else "")}
+
+
+def step_down_mode(state: dict | None, settings: dict | None) -> str:
+    """"either": the size steps down when the account is far below its peak OR the recent trades win too rarely (the
+    rule since Nov 7, 2026). "both": only when both are true. Dec 3, 2026: on the tested record the "either" rule cost
+    2.6 points of growth a year in 2008-2021 and 1.7 since 2022 and improved the worst drawdown by under a point (it
+    cuts the size just before the rebound); "both" cost 0.6 and 0. The weekly recalibration tests the two on the live
+    book in both periods and writes its choice to params risk.step_down_mode (growth.step_down_verdict); a
+    "governor": {"mode": ...} in the settings overrides it."""
+    m = ((settings or {}).get("governor") or {}).get("mode")
+    if m not in ("either", "both"):
+        pd_ = (state or {}).get("params_doc") or {}
+        m = ((pd_.get("params") or pd_).get("risk") or {}).get("step_down_mode")
+    return m if m in ("either", "both") else "either"
 
 
 def _unwrap(obj):
