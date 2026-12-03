@@ -103,9 +103,15 @@ nearing 45% of its size. A warning is a run problem.
   documents, their vault copies, the weekly principles, the weekly backups), with no end date (Dec 1, 2026).
 - A failure is never left as it is: find the cause, fix it the same day with a test, record it (lesson, Journal,
   this doc) and mark it fixed on its run's document as a list; never a "can't do" answer.
-- A weak spot the reviews keep flagging is the desk's job, not the owner's: study it on the live record and the
-  backtest the same day, fix what the evidence supports, and report what was found and done, never a suggestion
-  for the owner to look into it (Dec 2, 2026).
+- A weak spot or an opportunity the desk identifies is fixed by the desk, automatically, in its daily review and
+  its calibration; never a line repeated day after day and never a suggestion for the owner to look into it
+  (Dec 2, 2026). How: every daily review detects its weak spots from its own numbers and keeps them in
+  learning/weakspots (engine/weakspots.py: first seen, review days open, findings, actions, re-check date); the
+  review studies each one that needs it the same day (step 6g: the live study in the journal's selection_study,
+  the both-period backtest evidence the weekly recalibration refreshes in grading.selection_check), builds one of
+  the day's research ideas to fix it, and records what was found and done. A rule changes only through a test that
+  holds in both periods and the promotion check. One left three review days with nothing recorded is a run problem
+  with a phone alert; a fix that needs an engine change is made from the Swing Desk chat the same day.
 - Every alert and position shows its size as a % of the portfolio. On crowded A+ days the best come first with an
   execution order and the rest are optional; optional setups are not kept past a full day after their day.
 - Alerts carry every detail in the email itself; the desk never needs the owner's personal email account and never

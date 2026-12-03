@@ -699,6 +699,11 @@ def calibrate_grades(all_tr: pd.DataFrame, split, min_week=3, cal_end=CAL_END, t
            "oos_weeks_with_min_setups": round(cover, 3), "score_win_table": table,
            "by_year": by_year, "aplus_bar_rule": rule, "aplus_bar_growth": growth,
            "oos_window": [str(post["signal_date"].min().date()), str(post["signal_date"].max().date())]}
+    try:  # Dec 2, 2026: the ranking and fill evidence in both periods, refreshed every week (measurement only)
+        from . import selection_study as SSY
+        out["selection_check"] = SSY.backtest_check(all_tr, split, sc, pw)
+    except Exception as ex:  # noqa: BLE001
+        out["selection_check"] = {"error": repr(ex)[:200]}
     if cal_end is not None:
         cal_end = pd.Timestamp(cal_end)
         early, late = post[post["signal_date"] < cal_end], post[post["signal_date"] >= cal_end]
@@ -2408,6 +2413,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                         + (f"Strongest strategies here: {', '.join(best)}. " if best else "")
                         + (f"All-weather in testing (they hold up in every condition, so they keep trading in any market): {', '.join(aw_t)}." if aw_t else ""))
     aw_live = LL.all_weather_live(stats)
+    aw_lag, feat_gaps = [], []                   # passed to the weak-spot tracker with the other findings
     for n_, v_ in aw_live.items():
         tested_aw = ((PC.get("all_weather") or {}).get(n_) or {}).get("all_weather")
         if v_["all_weather"] and len(v_["tested"]) >= 3:
@@ -2415,6 +2421,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                             f"{', '.join(S.CONDITION_PLURAL[c] for c in v_['tested'])}"
                             + (" (as tested)." if tested_aw else " (testing had it condition-dependent)."))
         elif v_["weak"] and tested_aw:
+            aw_lag.append((n_, S.meta(n_, P)["label"], [S.CONDITION_PLURAL[c] for c in v_["weak"]]))
             insights.append(f"{S.meta(n_, P)['label']} tested all-weather but its own record lags in "
                             f"{' and '.join(S.CONDITION_PLURAL[c] for c in v_['weak'])}: watched, paused there only on clear evidence.")
     if PC.get("table"):
@@ -2453,6 +2460,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                 mw, ml = fd.loc[fd["win"], col].median(), fd.loc[~fd["win"], col].median()
                 if pd.notna(mw) and pd.notna(ml) and abs(mw - ml) > 0.15 * (abs(mw) + abs(ml) + 1e-9):
                     insights.append(f"Winners vs losers differ on {label}: median {mw:.2f} vs {ml:.2f}.")
+                    feat_gaps.append(f"{label}: median {mw:.2f} for winners vs {ml:.2f} for losers")
     # headline stats
     def agg(df):
         if df is None or df.empty:
@@ -2492,6 +2500,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         sel_study = {"same_day": _r["same_day"], "day_weighted": _r["day_weighted"], "by_rank": _r["by_rank"],
                      "quiet_days": _r["sparse_days_<=8"], "win_loss_contrast": dict(list(_r["win_loss_contrast"].items())[:8]),
                      "fills": {k: v for k, v in _f.items() if k != "orders"},
+                     "backtest": (P.get("grading") or {}).get("selection_check"),   # both periods, from the weekly run
                      "missed_orders": [{k: o[k] for k in ("day", "ticker", "strategy", "reach", "low_vs_limit_atr",
                                                           "open_vs_limit_pct")} for o in _f["orders"] if o["owner"] != "filled"][-20:]}
     except Exception as ex:  # noqa: BLE001
@@ -2549,6 +2558,25 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             journal["universe_warning"] = "List check: " + "; ".join(warn) + "."
     except Exception as ex:
         journal["universe_warning"] = f"List check could not run: {ex!r}"[:200]
+    ws_doc = None
+    try:  # Dec 2, 2026: every weakness this review finds is tracked until it is studied and acted on (engine/weakspots.py)
+        from . import weakspots as WSP
+        ws_prev = ((state.get("learning") or {}).get("weakspots") or {}).get("doc")
+        promos = [str(x.get("at"))[:10] for x in (bt_doc.get("promotions") or []) if x.get("at")]
+        extra = {"overnight_flags": (night or {}).get("flags") or [], "all_weather_lag": aw_lag, "feature_gaps": feat_gaps,
+                 "last_promotion": max(promos) if promos else None,
+                 "close_through": len([x for x in port.get("lessons", []) if "buy-near-the-close order(s) recorded as not filled" in x])}
+        found = WSP.detect(picks, port, by, journal_grades, grade_rules, cond_today,
+                           {n_: S.meta(n_, P)["label"] for n_ in P["strategies"]}, now.date(), extra)
+        ws_doc, ws_sum = WSP.update(ws_prev, found, now.date())
+        journal["weak_spots"] = ws_sum["open"]
+        if ws_sum["line"]:
+            journal["insights"].append(ws_sum["line"])
+        if ws_sum["escalations"]:
+            journal["weak_spot_escalations"] = ws_sum["escalations"]
+            journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning")] + ws_sum["escalations"] if x)
+    except Exception as ex:  # noqa: BLE001
+        journal["weak_spots"] = {"error": repr(ex)[:200]}
     storage_doc = prev_st = None
     try:  # what the database holds and how fast it grows; a warning reaches the owner the same way a list warning does
         from . import storage as ST
@@ -2572,7 +2600,8 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         # existing doc: the session reads strategy/params first and fills in if_version
         _write(out, writes, "set", "strategy", "params", doc)
         writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
-    for did, doc in (("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ()):
+    for did, doc in ((("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ())
+                     + ((("weakspots", ws_doc),) if ws_doc else ())):
         _write(out, writes, "set", "learning", did, doc)
         if (state.get("learning") or {}).get(did) or (did == "storage" and prev_st):
             writes[-1]["if_version"] = f"VERSION_OF_learning/{did} (get it first)"

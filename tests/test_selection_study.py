@@ -96,3 +96,20 @@ def test_the_daily_review_keeps_the_study_in_its_journal():
     src = (pathlib.Path(__file__).resolve().parent.parent / "engine" / "calibrate.py").read_text()
     assert '"by_pick": picks, "selection_study": sel_study,' in src
     assert "measurement only: a failure never costs a review" in src
+
+
+def test_the_weekly_recalibration_keeps_the_both_period_evidence():
+    rows = []
+    for d, per in (("2015-03-02", 1), ("2015-03-03", 1), ("2024-03-04", 2), ("2024-03-05", 2)):
+        for i in range(6):
+            rows.append({"signal_date": pd.Timestamp(d), "ticker": f"T{i}", "score": 90 - i, "p": 0.8, "filled": i != 5,
+                         "ret": 0.03 if i < 3 else -0.01, "vix_ratio": 1.2, "spy_ret5": -0.04})
+    rep = SS.backtest_check(pd.DataFrame(rows), "2022-01-01", 50, 0.76)
+    for per in ("2008-2021", "2022-now"):
+        assert rep[per]["top3"] == {"signals": 6, "days": 2, "fill": 1.0, "win": 1.0, "avg": 0.03}
+        assert rep[per]["rest"]["win"] == 0.0 and rep[per]["rest"]["fill"] == round(4 / 6, 3)
+        assert rep[per]["fear_spike_selloff"]["signals"] == 12
+    assert "error" in SS.backtest_check(pd.DataFrame({"score": [1]}), "2022-01-01", 50, 0.76)
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parent.parent / "engine" / "calibrate.py").read_text()
+    assert 'out["selection_check"] = SSY.backtest_check(all_tr, split, sc, pw)' in src

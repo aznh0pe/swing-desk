@@ -1316,6 +1316,16 @@ def cmd_next(state_dir, out_dir, data_dir=None):
         res["lessons"] = LS.brief(LS.load(state_dir))
     except Exception:
         res["lessons"] = []
+    try:  # Dec 2, 2026: the weak spots the reviews found, so a day's design can attack one (engine/weakspots.py)
+        from . import weakspots as WSP
+        from .portfolio import load_collection as _lc
+        wd = (_lc(state_dir, "learning").get("weakspots") or {}).get("doc") or {}
+        res["weak_spots"] = {"what": ("What the desk is weakest at right now, from its own live record, as of the last "
+                                      "review (today's are in journal.json). An idea that fixes one is worth more than "
+                                      "one more variant of a strong strategy."),
+                             "open": WSP.summary(wd, cal.now_pt().date().isoformat())["open"]}
+    except Exception as ex:  # noqa: BLE001
+        res["weak_spots"] = {"error": repr(ex)[:200]}
     (out / "next.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
 

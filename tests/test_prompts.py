@@ -104,3 +104,14 @@ def test_the_review_moves_history_to_the_vault_and_writes_the_docs_through_the_e
         assert "Read all four before designing anything" in t
     for name in ("weekly", "backup_weekly"):
         assert "python3 -m engine.lessons save-principles --state $W/state --file $W/principles.json --out $W/pr" in fresh[name]
+
+
+def test_the_daily_review_studies_and_records_every_weak_spot_it_finds(tmp_path):
+    """Dec 2, 2026 (the owner: would you have fixed the weak spot if I had not told you to? never let it happen again)."""
+    fresh = _build(tmp_path)
+    for name in ("learning", "backup_learning"):
+        t = fresh[name]
+        assert "g. Weak spots (every trading day" in t and "never a suggestion for me to look into" in t
+        assert "python3 -m engine.weakspots act --doc $W/out/docs/learning/weakspots.json --key <key>" in t
+        assert "one of the day's ideas is built to fix it (step g)" in t
+        assert "never on the live sample alone" in t and "the weak spots worked on today" in t

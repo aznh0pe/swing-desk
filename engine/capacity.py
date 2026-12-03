@@ -52,7 +52,8 @@ RULES = {
     "research_results": f"the latest per idea while active; replaced ones {EX.RESULTS_KEEP_DAYS} days; then the vault",
     "archive": "dashboard: the research index and the yearly digests only; all other archives are in the vault",
     "learning": ("lessons head, principles, the learning record (last 12 months monthly, 5 folded years, compressed: "
-                 "bounded by the number of strategies, never by time), portfolio, storage, and one calibration log a year"),
+                 "bounded by the number of strategies, never by time), portfolio, storage, one calibration log a year, and the "
+                 "weak-spot tracker (open ones plus the last 100 closed, 12 notes each)"),
     "lessons": "older lessons, kept; to the vault after 3 years (tripwire: TIERING_BY)",
     "docs": "the Journal and Operations entries not yet archived (engine/docs.py)",
     "runs": "3 days",

@@ -68,3 +68,14 @@ first month, by market condition) and the calibration log (every parameter chang
 two prompts changed, from the chat with the exact text of ops/generated.
 - [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o
+
+## Dec 2, 2026 (5:30 PM): the daily review works on every weak spot it finds
+
+The owner (Dec 2, 4:31, 5:05 and 5:12 PM): a weakness or opportunity the desk identifies is fixed by the desk in
+its daily review and calibration, never a line to repeat or a suggestion for him. New step 6g (study each weak
+spot in journal.json "weak_spots" that needs it, act, record it with engine.weakspots act), one sentence in 6c (a
+day's idea is built to fix one), a "Weak spots" part in the Journal entry and the final message. Only these two
+prompts changed, from the chat with the exact text of ops/generated. The weekly recalibration needed no prompt
+change: its engine now writes grading.selection_check by itself.
+- [ ] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [ ] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o

@@ -231,6 +231,41 @@ def fills(rows, ind, fill_rates: dict | None = None):
     return rep
 
 
+def backtest_check(all_tr: pd.DataFrame, split, score: float, pwin: float) -> dict:
+    """The same two questions on the backtest, 2008-2021 and 2022-now apart, refreshed by every weekly recalibration
+    (Dec 2, 2026: it was worked out by hand that evening). Among each day's A+ signals (one per ticker, best score):
+    the first three by score against the rest, quiet days (one or two A+ signals) against the others, and how often
+    limits fill, overall and on fear-spike selloff days. A live weak spot is acted on only when this agrees in both
+    periods."""
+    need = {"signal_date", "ticker", "score", "p", "filled", "ret"}
+    if not need <= set(all_tr.columns):
+        return {"error": f"missing columns: {sorted(need - set(all_tr.columns))}"}
+    a = all_tr[(all_tr["score"] >= score) & (all_tr["p"] >= pwin)].copy()
+    a = a.sort_values(["signal_date", "ticker", "score", "p"], ascending=[True, True, False, False]).drop_duplicates(["signal_date", "ticker"])
+    a = a.sort_values(["signal_date", "score", "p"], ascending=[True, False, False])
+    a["rank"] = a.groupby("signal_date").cumcount() + 1
+    a["n_day"] = a.groupby("signal_date")["ticker"].transform("size")
+    split = pd.Timestamp(split)
+
+    def st(g):
+        f = g[g["filled"] & g["ret"].notna()]
+        return {"signals": int(len(g)), "days": int(g["signal_date"].nunique()),
+                "fill": round(float(g["filled"].mean()), 3) if len(g) else None,
+                "win": round(float((f["ret"] > 0).mean()), 3) if len(f) else None,
+                "avg": round(float(f["ret"].mean()), 4) if len(f) else None}
+    out = {"aplus_score": score, "aplus_pwin": pwin}
+    for name, g in (("2008-2021", a[a["signal_date"] < split]), ("2022-now", a[a["signal_date"] >= split])):
+        r = {"top3": st(g[g["rank"] <= 3]), "rest": st(g[g["rank"] > 3]),
+             "quiet_days": st(g[g["n_day"] <= 2]), "other_days": st(g[g["n_day"] > 2])}
+        c = g[g["n_day"] >= 9]
+        r["crowded_top3"], r["crowded_rest"] = st(c[c["rank"] <= 3]), st(c[c["rank"] > 3])
+        if {"vix_ratio", "spy_ret5"} <= set(g.columns):
+            fs = g[(g["vix_ratio"] >= 1.15) & (g["spy_ret5"] <= -0.03)]
+            r["fear_spike_selloff"] = st(fs)
+        out[name] = r
+    return out
+
+
 def run(state_dir, data_dir, now=None) -> dict:
     now = now or cal.now_pt()
     state = CB.load_state(state_dir)
