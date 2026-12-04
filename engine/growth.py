@@ -231,6 +231,15 @@ def summary(doc: dict) -> dict:
            "return_on_invested": round((value - flows) / (cost_all / n_all), 5) if n_all and cost_all > 0 else None}
     if out["spy_return"] is not None:
         out["ahead"] = round(out["return"] - out["spy_return"], 5)
+    # Dec 3, 2026: the first live reading showed 13 positions and 143% of the account invested on Nov 20, and 10 and
+    # 107% on Dec 1, against a limit of 7: more than the settings allow, and above 100% the account is borrowing. The
+    # line said only how often a slot was free. Now it also says how often more was open than the settings allow.
+    share = lambda x: x[3] / x[1] if x[1] > 0 else 0.0
+    over = [x for x in last if x[4] > mo or share(x) > 1.0]
+    if over:
+        top = max(over, key=lambda x: (share(x), x[4]))
+        out["over_limit"] = {"days_lately": len(over), "window": len(last), "day": top[0], "positions": int(top[4]),
+                             "invested": round(share(top), 4)}
     out["line"] = account_line(out)
     return out
 
@@ -259,7 +268,15 @@ def account_line(s: dict) -> str:
     if inv.get("avg") is not None:
         line += (f" On average {_pp(inv['avg'], False)} of the account was invested, in {pos.get('avg')} of {pos.get('max')} "
                  f"positions; over the last {pos.get('window')} sessions {_pp(inv.get('lately'), False)} in {pos.get('lately')} "
-                 f"positions, with a free slot on {pos.get('free_slot_days_lately')} of them.")
+                 "positions.")
+    # Dec 3, 2026: the line used to end "with a free slot on N of them", counted at the close, next to the "Free slots:"
+    # line, which counts the slots open while orders could be placed: the first live entry said 6 and 4 for the same
+    # ten sessions. The free-slot count is said once, by the "Free slots:" line (left_idle).
+    ov = s.get("over_limit")
+    if ov:
+        line += (f" On {ov['days_lately']} of them more was open than the settings allow: the most was {ov['positions']} positions "
+                 f"and {_pp(ov['invested'], False)} of the account on {_day_label(str(ov['day']))} (the limit is {pos.get('max')} "
+                 "positions, and above 100% the account is borrowing).")
     if s.get("return_on_invested") is not None and inv.get("avg") is not None and inv["avg"] < 0.9:
         line += f" The money that was invested earned {_pp(s['return_on_invested'])}."
     return line

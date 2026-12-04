@@ -223,3 +223,17 @@ def test_what_the_learning_documents_trim_is_kept_whole_in_the_vault():
     page = (ROOT / "dashboard" / "index.html").read_text()
     assert "G.priority_check?.reading" in page and "Win rate first, tested on both periods every Saturday." in page
     assert (ROOT / "ops" / "studies" / "win_rate_first" / "README.md").exists() and (ROOT / "ops" / "studies" / "risk_settings" / "README.md").exists()
+
+
+def test_the_account_line_says_when_more_was_open_than_the_settings_allow():
+    # the first live reading, Dec 3, 2026: 13 positions and 143% invested on Nov 20, 10 and 107% on Dec 1, limit 7
+    rows = [["2026-11-19", 5005.94, 0, 3089.22, 5, 715.87], ["2026-11-20", 4818.53, 0, 6914.08, 13, 689.81],
+            ["2026-11-23", 5047.62, 0, 3387.6, 6, 722.29], ["2026-12-01", 5143.72, 0, 5511.29, 10, 739.05],
+            ["2026-12-02", 5214.93, 0, 4065.37, 8, 738.86], ["2026-12-03", 5205.62, 0, 3545.86, 7, 739.27]]
+    doc = {"id": "account", "since": "2026-11-19", "bench": "SPY", "max_open": 7, "net_flows": 5000.0, "days": rows, "years": {}}
+    s = GR.summary(doc)
+    assert s["over_limit"] == {"days_lately": 3, "window": 6, "day": "2026-11-20", "positions": 13, "invested": 1.4349}
+    assert ("On 3 of them more was open than the settings allow: the most was 13 positions and 143% of the account on "
+            f"{GR._day_label('2026-11-20')} (the limit is 7 positions, and above 100% the account is borrowing).") in s["line"]
+    calm = GR.summary({**doc, "days": [r for r in rows if r[4] <= 7]})
+    assert "over_limit" not in calm and "more was open than the settings allow" not in calm["line"]
