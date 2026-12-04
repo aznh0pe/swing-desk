@@ -55,7 +55,9 @@ RULES = {
                  "bounded by the number of strategies, never by time), portfolio, storage, one calibration log a year, and the "
                  "weak-spot tracker (open ones plus the last 100 closed, 12 notes each), the account day by day (this year and "
                  "last, older years one line each), the review log (45 days day by day, older days counted into "
-                 "their year) and the owner's questions asked in the chat with his answers (learning/questions, kept). "
+                 "their year), the owner's questions asked in the chat with his answers (learning/questions, kept) and the "
+                 "23/5 timing study (learning/timing: every sent setup's timings for 180 days, then monthly tallies kept for "
+                 "good, and one line a day of the market's sessions). "
                  "What these documents trim is not lost: every week's copy of each, whole, is in the vault "
                  "(engine/backup.py)"),
     "lessons": "older lessons, kept; to the vault after 3 years (tripwire: TIERING_BY)",

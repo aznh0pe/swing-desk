@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "auto | daily | intraday | premarket | earnings | history | universe | sessioncheck | all"
+        description: "auto | daily | intraday | premarket | earnings | history | universe | sessioncheck | sessions | all"
         default: "auto"
       branch:
         description: "data branch to build (default: data, the live feed)"

@@ -439,6 +439,22 @@ def today_lines(account: dict, weakspots: dict, journal: list, alerts: list, sin
     return out
 
 
+def watch_lines(journal: list, now: dt.datetime) -> tuple[list, bool]:
+    """The 23/5 trading watch for the evening summary (the owner, Dec 4, 2026: "provide daily updates during the
+    summary piece of what you're learning and finding so far and if any calibration you're planning to make"): the
+    lines today's daily review wrote (journal overnight_watch.timing, engine/sessions.py). Returns (lines, whether
+    a daily review ran today)."""
+    day = now.date().isoformat()
+    js = sorted((j for j in journal if str(j.get("date")) == day and _journal_kind(j) == "daily"),
+                key=lambda x: str(x.get("id")), reverse=True)
+    for j in js:
+        ow = j.get("overnight_watch") or {}
+        ln = (ow.get("timing") or {}).get("lines") or ([ow["line"]] if ow.get("line") else [])
+        if ln:
+            return [str(x) for x in ln], True
+    return [], bool(js)
+
+
 # ----------------------------------------------------------------------------- the digest
 def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) -> dict:
     now = (now or cal.now_pt()).astimezone(cal.PT)
@@ -456,6 +472,11 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
 
     runs = run_states(scans, journal, day, now)
     opn, fixed = run_problems(scans, journal, receipts)
+    watch, reviewed = watch_lines(journal, now)
+    if reviewed and not watch and day >= cal.NIGHT_SESSION_FIRST_DAY:
+        opn.append({"key": _key("watch23", day), "run": "Daily learning review", "doc": None,
+                    "text": "Today's review has no 23/5 timing reading (journal overnight_watch.timing): the daily update "
+                            "on entry and exit timing is missing."})
     for r in runs:
         if r["state"] in ("missed", "failed"):
             opn.insert(0, {"key": _key("run", day, r["key"]), "run": r["label"], "doc": None,
@@ -475,7 +496,7 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
     post = slot == "evening" or any(x["new"] for x in needs + opn)
     doc = {"id": f"attention-{day.isoformat()}-{slot}", "date": day.isoformat(), "slot": slot, "at": now.isoformat(timespec="seconds"),
            "needs_you": needs, "stops_waiting": len(stops), "coming": coming, "problems": opn, "fixed": fixed_new,
-           "runs": runs, "today": today,
+           "runs": runs, "today": today, "watch_23_5": watch,
            "post": post, "keys": sorted({x["key"] for x in needs + opn} | ({f["key"] for f in fixed} if post else set()))}
     # the chat posts each evening digest and stamps it posted_at. A check-in in the chat can only schedule the next one
     # (it cannot repeat by itself), so a broken chain shows here: yesterday's digest was meant to be posted and was not
@@ -546,6 +567,9 @@ def summary_md(d: dict) -> str:
         lines.append("**Runs:** none due today (market closed).")
     for t in d.get("today") or []:
         lines.append(t)
+    if d.get("watch_23_5"):
+        lines += ["", "**23/5 trading watch** (what the night session is teaching about when to buy and sell)"]
+        lines += [f"- {x}" for x in d["watch_23_5"]]
     return "\n".join(lines).strip()
 
 

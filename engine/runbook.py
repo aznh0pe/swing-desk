@@ -138,6 +138,19 @@ nearing 45% of its size. A warning is a run problem.
   posted makes the next digest alert the owner's phone. An answer from the owner is recorded in learning/questions
   so the question stops. The runs' own phone alerts stay as they are; the chat is where the details and the
   follow-ups are.
+- 23/5 trading is watched every day, and the timing of entries and exits is calibrated by evidence (the owner,
+  Dec 4, 2026: "make sure you monitor this change ... monitor, track, and record how this performs because you need
+  to make sure to learn if you need to calibrate any of the strategies based on timing of entries and exits to
+  whichever is most optimal. don't forget this and make sure you hold yourself accountable to this and even provide
+  daily updates during the summary piece"). From Sun Dec 6, 2026, 9 PM ET, US stocks trade a night session (9 PM to
+  4 AM ET). The feed keeps every ticker's night, pre-market, regular and after-hours session each day
+  (sessions/sessions_<YYYY-MM>.parquet); each daily review grades every sent setup as sent and with buys, targets
+  and stops also working outside regular hours (engine/sessions.py, learning/timing, kept), and the owner's evening
+  summary carries the day's "23/5 trading watch" lines: what the night session did, what the timing tests show, and
+  whether a change is planned. A review after the launch without that reading is a problem the chat fixes the same
+  day. A timing changes only by the written rule in engine/sessions.py (30 graded setups and 20 sessions since
+  Dec 7, at least as many wins and as much profit a trade, in both halves, not lowering the A+ win rate), is proposed
+  in the summary first, then changed through the chat and recorded.
 - The portfolio is judged on its own results (the owner, Dec 3, 2026, 7:40 PM: "it shouldn't be based on how SPY
   is performing, but how the portfolio is doing every day and how it's performing each week, month, year and total
   in aggregate"). The early warning is the week: every daily review compares the last five sessions with tested

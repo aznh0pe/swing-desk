@@ -2,7 +2,7 @@
 
     python pipeline/fetch_data.py --mode auto --out out
 
-Modes: auto | daily | intraday | premarket | earnings | history | universe | sessioncheck | all
+Modes: auto | daily | intraday | premarket | earnings | history | universe | sessioncheck | sessions | all
 `out/` holds the current contents of the `data` branch; this script updates it in place.
 Design rules: never overwrite good data with worse data, retry everything, record what
 failed in meta.json so the scanner can see data health.
@@ -349,6 +349,168 @@ def mode_daily(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
     log(f"daily: wrote {len(new)} rows, last {last}, coverage {coverage:.0%}")
 
 
+# ----------------------------------------------------------------------------- the four sessions of every trade date
+# The owner, Dec 4, 2026, two days before 23/5 trading began: "make sure to monitor, track, and record how this
+# performs because you need to make sure to learn if you need to calibrate any of the strategies based on timing of
+# entries and exits". Each trading day every ticker's bars, extended hours included, are summed up into the four
+# sessions of its trade date, dated the way the consolidated tape dates them:
+#   night    9:00 PM ET the evening before to 4:00 AM ET (trades from 9 PM to midnight carry the next trade date;
+#            Monday's night starts Sunday 9 PM, and the night after a market holiday starts 9 PM on the holiday)
+#   pre      4:00 AM to 9:30 AM ET
+#   regular  9:30 AM to the close (4:00 PM; 1:00 PM on early-close days)
+#   post     the close to 8:00 PM ET            (8:00 to 9:00 PM ET is the daily pause)
+# One row per (date, ticker, session): open, high, low, close, volume and the number of bars, in
+# sessions/sessions_<YYYY-MM>.parquet. Every boundary is on the half hour, so 30-minute bars give each session's
+# exact open, high, low and close at a sixth of the size of 5-minute bars. Yahoo keeps 30-minute bars for 60 days:
+# the first run backfills them (the "before" the timing study compares with), later runs fetch the last 5 days and
+# keep, for every row, the version with the most bars. The engine's timing study reads them (engine/sessions.py).
+SESSIONS_DIR = "sessions"
+SESSION_NAMES = ("night", "pre", "regular", "post")
+NIGHT_START_MIN, PRE_START_MIN, POST_END_MIN = 21 * 60, 4 * 60, 20 * 60
+SESSIONS_INTERVAL = "30m"
+
+
+def _trading(day) -> bool:
+    day = pd.Timestamp(day).date()
+    return cal.is_trading_day(day) if cal else day.weekday() < 5
+
+
+def summarize_sessions(bars: pd.DataFrame) -> pd.DataFrame:
+    """Intraday bars (date = bar start, naive ET; ticker, open, high, low, close, volume), extended hours included ->
+    one row per (date, ticker, session) as described above. Bars in the 8-9 PM pause or on days without a session
+    are left out."""
+    cols = ["date", "ticker", "session", "open", "high", "low", "close", "volume", "bars"]
+    if bars is None or bars.empty:
+        return pd.DataFrame(columns=cols)
+    b = bars.dropna(subset=["close"]).copy()
+    ts = pd.to_datetime(b["date"])
+    b["ts"] = ts
+    mins = ts.dt.hour * 60 + ts.dt.minute
+    day = ts.dt.normalize()
+    days = pd.Series(day.unique())
+    trading = {d: _trading(d) for d in days}
+    next_trading = {d: _trading(d + pd.Timedelta(days=1)) for d in days}
+    close_min = {d: _close_time(d).hour * 60 + _close_time(d).minute for d in days}
+    is_tr = day.map(trading).astype(bool)
+    nxt_tr = day.map(next_trading).astype(bool)
+    cmin = day.map(close_min)
+    sess = pd.Series(None, index=b.index, dtype=object)
+    tdate = pd.Series(pd.NaT, index=b.index, dtype="datetime64[ns]")
+    night_eve = (mins >= NIGHT_START_MIN) & nxt_tr                       # 9 PM to midnight: the next trade date
+    night_am = (mins < PRE_START_MIN) & is_tr                            # midnight to 4 AM: this trade date
+    pre = (mins >= PRE_START_MIN) & (mins < 9 * 60 + 30) & is_tr
+    reg = (mins >= 9 * 60 + 30) & (mins < cmin) & is_tr
+    post = (mins >= cmin) & (mins < POST_END_MIN) & is_tr
+    for mask, name, shift in ((night_eve, "night", 1), (night_am, "night", 0), (pre, "pre", 0), (reg, "regular", 0),
+                              (post, "post", 0)):
+        sess[mask] = name
+        tdate[mask] = day[mask] + pd.Timedelta(days=shift)
+    b["session"], b["tdate"] = sess, tdate
+    b = b[b["session"].notna()].sort_values(["ticker", "ts"])
+    if b.empty:
+        return pd.DataFrame(columns=cols)
+    g = b.groupby(["tdate", "ticker", "session"], sort=False)
+    out = g.agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"),
+                volume=("volume", "sum"), bars=("close", "size")).reset_index().rename(columns={"tdate": "date"})
+    for c in ("open", "high", "low", "close"):
+        out[c] = out[c].astype("float32")
+    out["volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0).round().astype("int64")
+    out["bars"] = out["bars"].astype("int16")
+    return out[cols].sort_values(["date", "ticker", "session"]).reset_index(drop=True)
+
+
+def merge_sessions(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    """Never overwrite good data with worse: for each (date, ticker, session) the row with the most bars wins, and
+    the newer one on a tie (a corrected price)."""
+    if old is None or old.empty:
+        return new.copy()
+    if new is None or new.empty:
+        return old.copy()
+    both = pd.concat([old.assign(_n=0), new.assign(_n=1)], ignore_index=True)
+    both = both.sort_values(["bars", "_n"]).drop_duplicates(["date", "ticker", "session"], keep="last")
+    return both.drop(columns="_n").sort_values(["date", "ticker", "session"]).reset_index(drop=True)
+
+
+def write_sessions(out: pathlib.Path, rows: pd.DataFrame) -> list[str]:
+    """Merge rows into sessions/sessions_<YYYY-MM>.parquet; returns the months written."""
+    d = out / SESSIONS_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    rows = rows.copy()
+    rows["date"] = pd.to_datetime(rows["date"])
+    months = []
+    for m, part in rows.groupby(rows["date"].dt.strftime("%Y-%m")):
+        p = d / f"sessions_{m}.parquet"
+        old = pd.read_parquet(p) if p.exists() else None
+        merge_sessions(old, part).to_parquet(p, index=False, compression="zstd")
+        months.append(m)
+    return months
+
+
+def sessions_due(now_et: dt.datetime, meta: dict) -> bool:
+    """On a trading day: once, in a pass after the one that published the day's final bars (the post-close scan's
+    data comes first), so the daily review (6:12 PM ET) has last night's session, this morning's pre-market and
+    today's regular session. Never in the morning or during the session: the pre-market and pre-close scans' data
+    must not wait for it (the 5-day fetch fills in any day a pass missed). On a day without a session: catch up
+    the last trading day (the first run, with no file yet, backfills 60 days, so it belongs on a quiet day)."""
+    d = now_et.date()
+    done = str(meta.get("sessions_for") or "")
+    if _trading(d):
+        after = now_et.time() >= (dt.datetime.combine(d, _close_time(d)) + dt.timedelta(minutes=20)).time()
+        return after and meta.get("daily_final_for") == str(d) and done < str(d)
+    last = cal.prev_trading_day(d) if cal else d - dt.timedelta(days=1)
+    return done < str(last)
+
+
+def _session_bars(tickers: list[str], period: str) -> tuple[pd.DataFrame, list[str]]:
+    """Batches of 60, two tries each and no one-by-one retries: a ticker missing today is filled in by the next run
+    (it fetches the last 5 days), so a slow source never holds the feed up."""
+    import yfinance as yf
+
+    frames, failed = [], []
+    for i in range(0, len(tickers), BATCH):
+        batch, got = tickers[i:i + BATCH], pd.DataFrame()
+        for attempt in range(2):
+            try:
+                df = yf.download(batch, period=period, interval=SESSIONS_INTERVAL, prepost=True, group_by="ticker",
+                                 threads=True, progress=False, auto_adjust=False, timeout=30)
+                got = _long_from_yf(df, batch)
+                if not got.empty:
+                    break
+            except Exception as e:
+                errors.append(f"sessions batch {i}: {e!r}"[:160])
+            time.sleep(5 * (attempt + 1))
+        have = set(got["ticker"]) if not got.empty else set()
+        failed += [t for t in batch if t not in have]
+        if not got.empty:
+            frames.append(got)
+        time.sleep(1.0)
+    return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), failed
+
+
+def mode_sessions(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
+    d = out / SESSIONS_DIR
+    have = sorted(d.glob("sessions_*.parquet")) if d.exists() else []
+    backfill = not have
+    period = "60d" if backfill else "5d"
+    log(f"sessions: {len(tickers)} tickers, {SESSIONS_INTERVAL} bars with extended hours, last {period}")
+    bars, failed = _session_bars([t for t in tickers if not t.startswith("^")], period)
+    rows = summarize_sessions(bars)
+    if rows.empty:
+        errors.append("sessions: no bars")
+        return
+    months = write_sessions(out, rows)
+    last = rows["date"].max().date()
+    recent = rows[rows["date"] == rows["date"].max()]
+    night = rows[rows["session"] == "night"]
+    meta.update({"sessions_asof": now_et.isoformat(timespec="minutes"), "sessions_for": str(last),
+                 "sessions_months": months, "sessions_backfilled": bool(backfill) or meta.get("sessions_backfilled", False),
+                 "sessions_tickers": int(recent["ticker"].nunique()), "sessions_failed": len(failed),
+                 # whether the source carries the night session at all (unknown until Dec 7, 2026)
+                 "sessions_night_rows": int(len(night)),
+                 "sessions_night_last": str(night["date"].max().date()) if len(night) else None})
+    log(f"sessions: {len(rows)} rows through {last} ({len(night)} night rows), months {months}")
+
+
 def mode_intraday(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
     log("intraday snapshot")
     df, failed = yf_download(tickers, period="5d", interval="1d")
@@ -518,6 +680,9 @@ def plan_auto(now_et: dt.datetime, meta: dict, out: pathlib.Path) -> list[str]:
         exp = cal.prev_trading_day(d)
         if meta["daily_last_date"] < str(exp):
             modes.append("daily")
+    # the sessions summary (23/5 timing study) never runs in the pass that publishes the day's final bars
+    if sessions_due(now_et, meta) and "daily" not in modes and "history" not in modes:
+        modes.append("sessions")
     seen = []
     for m in modes:
         if m not in seen:
@@ -584,6 +749,7 @@ def main():
              "premarket": lambda: mode_premarket(out, tickers, meta, now_et),
              "earnings": lambda: mode_earnings(out, stocks, meta, now_et),
              "sessioncheck": lambda: mode_sessioncheck(out, tickers, meta, now_et),
+             "sessions": lambda: mode_sessions(out, tickers, meta, now_et),
              "history": lambda: mode_history(out, tickers, meta, now_et)}[m]()
         except Exception as e:
             errors.append(f"{m} crashed: {e!r}"[:300])

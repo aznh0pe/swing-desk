@@ -2782,6 +2782,33 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             insights.append(night["line"])
     except Exception as ex:
         night = {"error": repr(ex)[:200]}
+    # Dec 4, 2026 (the owner, two days before 23/5 trading began): "monitor, track, and record how this performs ...
+    # learn if you need to calibrate any of the strategies based on timing of entries and exits ... provide daily
+    # updates during the summary". Every sent setup graded as sent and with other timings on the night, pre-market
+    # and after-hours prices the feed keeps (engine/sessions.py); kept for good in learning/timing, the lines go to
+    # the journal and the owner's evening summary. A timing is only proposed by the written rule, never changed here.
+    timing_doc = None
+    try:
+        from . import sessions as SS
+        sdf = SS.load(data_dir)
+        if sdf.empty:
+            tl = ["23/5 trading: the price feed has no session summaries yet (sessions/ on the data branch), so there "
+                  "is no timing reading today. Tell Claude in the Swing Desk chat."]
+        else:
+            timing_doc = SS.study(alerts, ind, sdf, ((state.get("learning") or {}).get("timing") or {}).get("doc"), now)
+            tl = timing_doc.get("lines") or []
+        insights += tl
+        night = night if isinstance(night, dict) else {}
+        night["timing"] = {"lines": tl, **({k: timing_doc.get(k) for k in ("summary", "verdict", "sessions_since")}
+                                           if timing_doc else {})}
+        if timing_doc and (timing_doc.get("days") or {}):
+            night["timing"]["market"] = timing_doc["days"].get(max(timing_doc["days"]))
+    except Exception as ex:  # noqa: BLE001
+        timing_doc = None
+        night = night if isinstance(night, dict) else {}
+        night["timing"] = {"error": repr(ex)[:200], "lines": [f"23/5 timing study failed: {ex!r}"[:200]
+                                                              + " Tell Claude in the Swing Desk chat."]}
+        insights.append(night["timing"]["lines"][0])
     port = LL.portfolio_stats(alerts, shadow, trades, ledger, now.date().isoformat(), P, fill_rates)
     port["updated_at"] = now.isoformat(timespec="seconds")
     insights += [f"Portfolio: {x}" for x in port.get("lessons", [])]
@@ -2922,7 +2949,8 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         _write(out, writes, "set", "strategy", "params", doc)
         writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
     for did, doc in ((("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ())
-                     + ((("weakspots", ws_doc),) if ws_doc else ()) + ((("account", acct_doc),) if acct_doc else ())):
+                     + ((("weakspots", ws_doc),) if ws_doc else ()) + ((("account", acct_doc),) if acct_doc else ())
+                     + ((("timing", timing_doc),) if timing_doc else ())):
         _write(out, writes, "set", "learning", did, doc)
         if (state.get("learning") or {}).get(did) or (did == "storage" and prev_st):
             writes[-1]["if_version"] = f"VERSION_OF_learning/{did} (get it first)"
