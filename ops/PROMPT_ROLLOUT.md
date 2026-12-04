@@ -101,3 +101,11 @@ behind_market and is studied strategy by strategy, never by sending fewer A+ set
 the "Performance:" and "Week check:" lines instead of "the account against SPY").
 - [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (8:47 PM PT, ops/generated/learning.md; model unchanged)
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (8:48 PM PT, ops/generated/backup_learning.md; model unchanged)
+
+## Dec 4, 2026 (12:36 PM): the 23/5 trading watch in the daily review's Journal entry and final message
+The owner (11:57 AM): monitor, track and record how 23/5 trading performs, learn whether the timing of entries and
+exits should be calibrated, and give daily updates in the evening summary. The engine writes the 23/5 lines into
+the journal and the summary by itself; the prompt now also puts them in the Learning Journal entry (step 8, under a
+"23/5 trading watch" heading) and in the final message (nine lines at most, one for the 23/5 watch).
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (12:36 PM PT, ops/generated/learning.md; model unchanged)
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (12:38 PM PT, ops/generated/backup_learning.md; model unchanged)

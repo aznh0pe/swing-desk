@@ -268,3 +268,10 @@ def test_the_evening_summary_carries_the_days_23_5_reading_and_flags_a_review_wi
     _jw(st3, "journal", "2026-12-04-1514", date="2026-12-04", started_at="2026-12-04T15:14:00-08:00", overnight_watch={})
     d3 = A.collect(st3, dt.datetime(2026, 12, 4, 18, 13, tzinfo=cal.PT))
     assert not any("23/5" in x["text"] for x in d3["problems"])
+    # a reading the review could not make ("Tell Claude in the Swing Desk chat") is a problem as well as a line
+    st4 = tmp_path / "st4"
+    bad = "23/5 timing study failed: KeyError('x') Tell Claude in the Swing Desk chat."
+    _jw(st4, "journal", "2026-12-07-1514", date="2026-12-07", started_at="2026-12-07T15:14:00-08:00",
+        overnight_watch={"timing": {"lines": [bad]}})
+    d4 = A.collect(st4, mon)
+    assert d4["watch_23_5"] == [bad] and any(x["text"] == bad for x in d4["problems"])

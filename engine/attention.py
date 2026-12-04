@@ -473,6 +473,9 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
     runs = run_states(scans, journal, day, now)
     opn, fixed = run_problems(scans, journal, receipts)
     watch, reviewed = watch_lines(journal, now)
+    for x in watch:                      # a reading that could not be made says so for the chat to fix
+        if "Tell Claude in the Swing Desk chat" in x:
+            opn.append({"key": _key("watch23", day, x[:80]), "run": "Daily learning review", "doc": None, "text": x})
     if reviewed and not watch and day >= cal.NIGHT_SESSION_FIRST_DAY:
         opn.append({"key": _key("watch23", day), "run": "Daily learning review", "doc": None,
                     "text": "Today's review has no 23/5 timing reading (journal overnight_watch.timing): the daily update "

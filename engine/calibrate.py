@@ -2793,7 +2793,8 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
         sdf = SS.load(data_dir)
         if sdf.empty:
             tl = ["23/5 trading: the price feed has no session summaries yet (sessions/ on the data branch), so there "
-                  "is no timing reading today. Tell Claude in the Swing Desk chat."]
+                  "is no timing reading today." + (" Tell Claude in the Swing Desk chat." if now.date() >= cal.NIGHT_SESSION_FIRST_DAY
+                                                   else " The feed's first sessions run fills in the last 60 days.")]
         else:
             timing_doc = SS.study(alerts, ind, sdf, ((state.get("learning") or {}).get("timing") or {}).get("doc"), now)
             tl = timing_doc.get("lines") or []
