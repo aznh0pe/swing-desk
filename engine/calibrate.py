@@ -764,6 +764,11 @@ def weekly_evidence(tr: pd.DataFrame, split, G: dict, min_week: int, acct: dict 
                                               {n: {k: sent_at(v, n) for k, v in parts.items()} for n in (2, 3)} if on else None)
         out["growth_check"]["setups"] = "A+ and weekly top-ups" if on else "A+ only (weekly top-ups are off)"
         out["growth_check"]["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        try:  # Dec 3, 2026: what a tested week looks like per market condition, for the daily week check
+            out["growth_check"]["week_ranges"] = GR.week_ranges({k: sent_at(v, 1) for k, v in parts.items()}, acct,
+                                                                GR._calendar(tr), split)
+        except Exception as ex:  # noqa: BLE001
+            out["growth_check"]["week_ranges"] = {"error": repr(ex)[:200]}
     except Exception as ex:  # noqa: BLE001
         out["growth_check"] = {"error": repr(ex)[:200]}
     try:  # Dec 3, 2026: win rate first, asked again every week (see priority_check)
@@ -2781,9 +2786,11 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     port["updated_at"] = now.isoformat(timespec="seconds")
     insights += [f"Portfolio: {x}" for x in port.get("lessons", [])]
     day = now.date().isoformat()
-    # Dec 3, 2026 (the owner: "keep growing the portfolio"): the account as a whole, every day. Its return against
-    # the same money in SPY, how much of it was at work, and the A+ setups that filled on paper while a slot stood
-    # empty (engine/growth.py). Measurement only: a failure here never costs a review.
+    # Dec 3, 2026 (the owner: "keep growing the portfolio"): the account as a whole, every day: its own results today,
+    # this week, this month, this year and in total, the last five sessions against tested weeks in the same market
+    # condition (the early warning), how much of it was at work, and the A+ setups that filled on paper while a slot
+    # stood empty (engine/growth.py). SPY is one reference line and triggers nothing (owner, Dec 3, 7:40 PM).
+    # Measurement only: a failure here never costs a review.
     acct_doc, acct_view, growth_flags = None, None, []
     try:
         from . import growth as GR
@@ -2792,12 +2799,21 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                               ((state.get("learning") or {}).get("account") or {}).get("doc"))
         idle = GR.left_idle(alerts, shadow, trades, state.get("settings") or {}, done_s, since=(acct_doc or {}).get("since"))
         sizing = GR.sizing_gap(alerts, state.get("settings") or {}, done_s)
+        perf, week = {}, {}
+        if acct_doc:
+            perf = GR.performance(acct_doc, trades)
+            week = GR.week_check(acct_doc, trades, cond_today,
+                                 ((P.get("grading") or {}).get("growth_check") or {}).get("week_ranges"))
+            acct_doc.setdefault("summary", {})["periods"] = perf.get("periods")
+            acct_doc["summary"]["week_check"] = week or None
         acct_view = {**((acct_doc or {}).get("summary") or {}), "free_slots": {k: v for k, v in idle.items() if k != "days"},
                      "sizing": sizing}
-        for line in ((acct_doc or {}).get("summary") or {}).get("line"), idle.get("line"), sizing.get("line"):
+        for line in (perf.get("line"), week.get("line"), ((acct_doc or {}).get("summary") or {}).get("line"),
+                     idle.get("line"), sizing.get("line")):
             if line:
                 insights.append(line)
-        growth_flags = GR.flags((acct_doc or {}).get("summary"), idle, port, (P.get("grading") or {}).get("growth_check"), sizing)
+        growth_flags = GR.flags((acct_doc or {}).get("summary"), idle, port, (P.get("grading") or {}).get("growth_check"),
+                                sizing, week)
         acct_view["settings_rules_met"] = [f_["title"] + " (" + f_["measure"] + ")" for f_ in growth_flags if f_.get("chat")]
     except Exception as ex:  # noqa: BLE001
         acct_view = {"error": repr(ex)[:200]}

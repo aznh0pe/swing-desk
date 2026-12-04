@@ -34,7 +34,19 @@ WINDOW = 10        # sessions in the "lately" figures
 RECOMPUTE = 60     # sessions worked out again on every run
 BENCH = "SPY"
 PLACE_MULTS = (1.0, 1.5, 2.0, 3.0)
-BEHIND_SESSIONS, BEHIND_BY = 20, 0.02          # the account trails SPY by 2+ points over 20+ sessions: a weak spot
+# Dec 3, 2026, 7:40 PM (the owner): the portfolio is judged on its own results, day, week, month, year and in total,
+# not on how SPY did. The "trails SPY over 20 sessions" weak spot is gone: over a few weeks it measured how much the
+# market rallied, and an account about 40% invested lags every rally by design. SPY stays one reference line on the
+# total (over a year it says whether the desk earned more than an index fund) and triggers nothing.
+# The early warning is the week: every day the last WEEK_SESSIONS sessions are compared with tested weeks in the same
+# market condition (week_ranges, from the account replay); worse than 9 in 10 of them is a weak spot ("bad_week").
+WEEK_SESSIONS = 5            # a week: the last five sessions, judged every day
+WEEK_MIN_TRADES = 4          # closed trades before a week's win rate is judged
+WEEK_MIN_WINDOWS = 30        # tested weeks a market condition needs before its own range is used
+# What a tested week looked like on the Nov 14, 2026 book (week_ranges), used until the weekly run writes its own
+# (grading.growth_check.week_ranges). On those tested weeks the bad-week rule fired on 10-14% of weeks in every
+# market condition and period ("flag_share"): about 1 week in 9, as meant.
+DEFAULT_WEEK_RANGES: dict = {"sessions": 5, "min_trades": 4, "periods": {"2008-2021": {"bear_calm": {"windows": 273, "ret": {"p05": -0.0173, "p10": -0.0058, "p25": 0.0011, "p50": 0.0074}, "neg_share": 0.1758, "judged": 137, "win": {"p05": 0.2857, "p10": 0.4714, "p25": 0.5714, "p50": 0.75}, "flag_share": 0.1062}, "bear_stress": {"windows": 223, "ret": {"p05": -0.0805, "p10": -0.0534, "p25": -0.0205, "p50": -0.0008}, "neg_share": 0.5067, "judged": 121, "win": {"p05": 0.0, "p10": 0.1429, "p25": 0.25, "p50": 0.5}, "flag_share": 0.1211}, "bull_calm": {"windows": 2215, "ret": {"p05": -0.0159, "p10": -0.0087, "p25": 0.0, "p50": 0.0055}, "neg_share": 0.2293, "judged": 1063, "win": {"p05": 0.2857, "p10": 0.4, "p25": 0.5714, "p50": 0.75}, "flag_share": 0.1111}, "bull_stress": {"windows": 560, "ret": {"p05": -0.0432, "p10": -0.0322, "p25": -0.0107, "p50": 0.0}, "neg_share": 0.45, "judged": 241, "win": {"p05": 0.1429, "p10": 0.25, "p25": 0.4, "p50": 0.6}, "flag_share": 0.1143}, "all": {"windows": 3271, "ret": {"p05": -0.0308, "p10": -0.014, "p25": -0.0014, "p50": 0.0043}, "neg_share": 0.2816, "judged": 1562, "win": {"p05": 0.25, "p10": 0.3333, "p25": 0.5, "p50": 0.75}, "flag_share": 0.1076}}, "2022-now": {"bear_calm": {"windows": 146, "ret": {"p05": -0.015, "p10": -0.0092, "p25": -0.0001, "p50": 0.0054}, "neg_share": 0.2534, "judged": 88, "win": {"p05": 0.3567, "p10": 0.5, "p25": 0.5929, "p50": 0.75}, "flag_share": 0.1164}, "bear_stress": {"windows": 127, "ret": {"p05": -0.0364, "p10": -0.0185, "p25": -0.0029, "p50": 0.003}, "neg_share": 0.2992, "judged": 72, "win": {"p05": 0.2275, "p10": 0.3333, "p25": 0.5, "p50": 0.75}, "flag_share": 0.1024}, "bull_calm": {"windows": 738, "ret": {"p05": -0.0123, "p10": -0.0046, "p25": 0.0015, "p50": 0.0091}, "neg_share": 0.1802, "judged": 407, "win": {"p05": 0.4, "p10": 0.5, "p25": 0.6667, "p50": 0.8333}, "flag_share": 0.1111}, "bull_stress": {"windows": 204, "ret": {"p05": -0.0342, "p10": -0.0216, "p25": -0.0111, "p50": 0.0}, "neg_share": 0.4608, "judged": 90, "win": {"p05": 0.25, "p10": 0.3286, "p25": 0.4286, "p50": 0.6667}, "flag_share": 0.1373}, "all": {"windows": 1215, "ret": {"p05": -0.0202, "p10": -0.0116, "p25": 0.0, "p50": 0.0065}, "neg_share": 0.2486, "judged": 657, "win": {"p05": 0.3333, "p10": 0.4286, "p25": 0.6, "p50": 0.8}, "flag_share": 0.1202}}}, "about": "Every run of 5 sessions in the tested account (the setups the desk sends, the owner's settings): 'ret' is what its closed trades made as a share of the account, 'win' the share of them that won (runs with 4+ closed). The daily week check compares the live last 5 sessions with these.", "source": "Nov 14, 2026 book (tested; 7 positions, 14% cap, 2% risk; A+ and weekly top-ups)"}
 IDLE_MIN, IDLE_WIN = 5, 0.70                   # 5+ A+ setups left without an order on free-slot days, 70%+ won
 PLACE_GAIN = 1.15                              # more orders per free slot grew the tested account 15%+ faster, both periods
 LIVE_MIN_TRADES = 100                          # closed live trades before more risk per trade is even considered
@@ -256,14 +268,20 @@ def _day_label(d: str) -> str:
         return d
 
 
+def _pr(x) -> str:
+    """A return with enough decimals to show a small day: +0.04%, -0.31%, +1.2%."""
+    return "?" if x is None else (f"{100 * x:+.2f}%" if abs(x) < 0.01 else f"{100 * x:+.1f}%")
+
+
+def _usd(x) -> str:
+    return f"{'+' if x >= 0 else '-'}${abs(x):,.0f}"
+
+
 def account_line(s: dict) -> str:
     inv, pos = s.get("invested") or {}, s.get("positions") or {}
-    line = f"Account: {_pp(s.get('return'))} since {_day_label(str(s.get('since')))}"
-    if s.get("spy_return") is not None:
-        a = s.get("ahead") or 0.0
-        line += (f" against {_pp(s['spy_return'])} for SPY over the same days "
-                 f"({abs(100 * a):.1f} points {'ahead' if a >= 0 else 'behind'}; ${s['value']:,.0f} against "
-                 f"${s['spy_value']:,.0f} had the same money gone into SPY)")
+    line = f"Account: ${s.get('value', 0):,.0f}, {_pp(s.get('return'))} since {_day_label(str(s.get('since')))}"
+    if s.get("gain") is not None:
+        line += f" ({_usd(s['gain'])} after money moved in or out)"
     line += "."
     if inv.get("avg") is not None:
         line += (f" On average {_pp(inv['avg'], False)} of the account was invested, in {pos.get('avg')} of {pos.get('max')} "
@@ -279,7 +297,225 @@ def account_line(s: dict) -> str:
                  "positions, and above 100% the account is borrowing).")
     if s.get("return_on_invested") is not None and inv.get("avg") is not None and inv["avg"] < 0.9:
         line += f" The money that was invested earned {_pp(s['return_on_invested'])}."
+    if s.get("spy_return") is not None and s.get("spy_value") is not None:
+        line += (f" For reference only (it changes nothing): the same money held in SPY since "
+                 f"{_day_label(str(s.get('since')))} would be ${s['spy_value']:,.0f} ({_pp(s['spy_return'])}).")
     return line
+
+
+# ----------------------------------------------------------------------------- the portfolio's own results
+PERIOD_LABEL = {"day": "today", "week": "this week", "month": "this month", "year": "this year", "total": "since"}
+
+
+def closed_trades(trades: list) -> list:
+    """Every closed part of a trade, oldest first: its day, position, dollars and cost (the trade's own "pnl" when
+    it has one, as the dashboard uses it)."""
+    out = []
+    for t in trades or []:
+        x = _exit_day(t)
+        e, xp, sh = _f(t.get("entry_price")), _f(t.get("exit_price")), _f(t.get("shares"))
+        if not x or e <= 0 or xp <= 0:
+            continue
+        pnl = _f(t.get("pnl"), sh * (xp - e)) if t.get("pnl") is not None else sh * (xp - e)
+        out.append({"day": x, "key": _pos_key(t), "ticker": t.get("ticker"),
+                    "strategy": t.get("strategy_label") or t.get("strategy") or "unknown", "pnl": pnl, "cost": sh * e})
+    return sorted(out, key=lambda r: r["day"])
+
+
+def positions_of(parts: list) -> list:
+    """Closed parts merged into trades the way the dashboard counts them (a position sold in parts is one trade;
+    it won when its parts made money together): {day (last part), ticker, strategy, pnl, ret}."""
+    by = {}
+    for c in parts:
+        g = by.get(c["key"])
+        if g is None:
+            by[c["key"]] = dict(c)
+            continue
+        g["pnl"] += c["pnl"]
+        g["cost"] += c["cost"]
+        g["day"] = max(g["day"], c["day"])
+    out = [{**g, "ret": g["pnl"] / g["cost"] if g["cost"] > 0 else 0.0} for g in by.values()]
+    return sorted(out, key=lambda r: r["day"])
+
+
+def _period_start(key: str, asof: str) -> str:
+    d = dt.date.fromisoformat(asof)
+    return {"day": asof, "week": (d - dt.timedelta(days=d.weekday())).isoformat(), "month": asof[:7] + "-01",
+            "year": asof[:4] + "-01-01"}.get(key, "")
+
+
+def performance(doc: dict, trades: list) -> dict:
+    """The portfolio's own results today, this week (from Monday), this month, this year and since its first day:
+    the return after money moved in or out (marked at each close, open positions included), the profit in dollars,
+    and the trades closed in the period, won and lost. Owner, Dec 3, 2026: "how the portfolio is doing every day and
+    how it's performing each week, month, year and total in aggregate"."""
+    rows, years = doc.get("days") or [], doc.get("years") or {}
+    if not rows:
+        return {}
+    asof = rows[-1][0]
+    parts = [c for c in closed_trades(trades) if c["day"] <= asof]
+    s = doc.get("summary") or summary(doc)
+    out = []
+    for key in ("day", "week", "month", "year", "total"):
+        lo = _period_start(key, asof)
+        if key == "total":
+            first, ret, pnl = s.get("since") or rows[0][0], s.get("return"), s.get("gain")
+        else:
+            pr = [x for x in rows if x[0] >= lo]
+            prev = [x for x in rows if x[0] < lo]
+            base = {"value": prev[-1][1]} if prev else _carry(years, "9999")
+            fac = _factors(pr, {"value": base.get("value")} if base.get("value") else {})
+            first, ret = pr[0][0], fac["factor"] - 1
+            pnl = pr[-1][1] - (base.get("value") or 0.0) - sum(x[2] for x in pr)
+        cl = positions_of([c for c in parts if c["day"] >= lo])     # the period's closed parts, then merged, as the dashboard does
+        won = sum(1 for c in cl if c["pnl"] > 0)
+        out.append({"key": key, "from": first, "to": asof, "return": round(float(ret or 0.0), 5), "pnl": round(float(pnl or 0.0), 2),
+                    "closed": len(cl), "won": won, "win_rate": round(won / len(cl), 4) if cl else None,
+                    "realized": round(sum(c["pnl"] for c in cl), 2),
+                    "avg_ret": round(float(np.mean([c["ret"] for c in cl])), 5) if cl else None})
+    return {"asof": asof, "periods": out, "line": performance_line(out)}
+
+
+def performance_line(periods: list) -> str:
+    tot = next((p for p in periods if p["key"] == "total"), None)
+    parts = []
+    for p in periods:
+        if p["key"] in ("week", "month", "year") and tot and p["from"] == tot["from"]:
+            continue                                   # it started before the account: the same as the total
+        name = (f"since {_day_label(str(p['from']))}" if p["key"] == "total" else PERIOD_LABEL[p["key"]])
+        tr = (f"no trades closed" if not p["closed"] else
+              f"{p['won']} of {p['closed']} closed trade{'s' if p['closed'] != 1 else ''} won"
+              + (f" ({_pp(p['win_rate'], False)})" if p["key"] == "total" else ""))
+        parts.append(f"{name} {_pr(p['return'])} ({_usd(p['pnl'])}), {tr}")
+    return "Performance (the portfolio's own results, after money moved in or out): " + "; ".join(parts) + "."
+
+
+# ----------------------------------------------------------------------------- the week, against tested weeks
+def _range_for(ranges: dict | None, condition: str | None) -> tuple[dict | None, str | None]:
+    """The tested range for this market condition: 2022-now when it has enough weeks, else 2008-2021, else every
+    condition together since 2022."""
+    per = (ranges or {}).get("periods") or {}
+    for name in ("2022-now", "2008-2021"):
+        r = (per.get(name) or {}).get(condition or "")
+        if r and (r.get("windows") or 0) >= WEEK_MIN_WINDOWS:
+            return r, f"{name}, {condition}"
+    for name in ("2022-now", "2008-2021"):
+        r = (per.get(name) or {}).get("all")
+        if r and r.get("windows"):
+            return r, f"{name}, every market condition"
+    return None, None
+
+
+def week_check(doc: dict, trades: list, condition: str | None, ranges: dict | None = None) -> dict:
+    """The last WEEK_SESSIONS sessions against tested weeks in the same market condition, every day. Realized
+    results on both sides (the trades closed in the window, as a share of the account when it began), so the live
+    week and the tested weeks are measured the same way. Worse than 9 in 10 tested weeks, by the share of trades
+    won (with WEEK_MIN_TRADES closed) or by the result, is a weak spot: something is wrong, and the daily review
+    studies it strategy by strategy the same day. Never a reason to send fewer A+ setups."""
+    rows = doc.get("days") or []
+    if len(rows) <= WEEK_SESSIONS:
+        return {}
+    win_rows = rows[-WEEK_SESSIONS:]
+    lo, hi, base = win_rows[0][0], win_rows[-1][0], rows[-WEEK_SESSIONS - 1][1]
+    cl = positions_of([c for c in closed_trades(trades) if lo <= c["day"] <= hi])
+    won = sum(1 for c in cl if c["pnl"] > 0)
+    realized = sum(c["pnl"] for c in cl)
+    ret = realized / base if base > 0 else 0.0
+    by = {}
+    for c in cl:
+        b = by.setdefault(c["strategy"], {"strategy": c["strategy"], "closed": 0, "won": 0, "pnl": 0.0})
+        b["closed"] += 1
+        b["won"] += int(c["pnl"] > 0)
+        b["pnl"] += c["pnl"]
+    out = {"from": lo, "to": hi, "condition": condition, "closed": len(cl), "won": won,
+           "win_rate": round(won / len(cl), 4) if cl else None, "realized": round(realized, 2), "return": round(ret, 5),
+           "by_strategy": sorted(({**v, "pnl": round(v["pnl"], 2)} for v in by.values()), key=lambda v: v["pnl"])}
+    rng, src = _range_for(ranges or DEFAULT_WEEK_RANGES, condition)
+    worse = []
+    if rng:
+        out["tested"] = {"from": src, **{k: rng.get(k) for k in ("windows", "ret", "judged", "win", "neg_share")}}
+        if len(cl) >= WEEK_MIN_TRADES and (rng.get("judged") or 0) >= 20 and out["win_rate"] < (rng.get("win") or {}).get("p10", -1):
+            worse.append(f"{won} of {len(cl)} closed trades won, where 9 in 10 tested weeks had at least "
+                         f"{_pp(rng['win']['p10'], False)}")
+        if ret < (rng.get("ret") or {}).get("p10", -9):
+            worse.append(f"the closed trades came to {_pr(ret)} of the account, where 9 in 10 tested weeks did better "
+                         f"than {_pr(rng['ret']['p10'])}")
+    out["worse_than_tested"] = bool(worse)
+    from . import strategies as S
+    cname = S.CONDITION_LABEL.get(condition, condition) if condition else "this market"
+    cname = cname[:1].lower() + cname[1:] if cname else cname
+    head = (f"Week check (the last {WEEK_SESSIONS} sessions, {_day_label(lo)} to {_day_label(hi)}, {cname}): "
+            + (f"{won} of {len(cl)} closed trades won, {_pr(ret)} of the account realized." if cl else "no trades closed."))
+    if not rng:
+        out["line"] = head + " No tested range yet."
+    elif worse:
+        lost = [f"{b['strategy']} {b['won']} of {b['closed']} ({_usd(b['pnl'])})" for b in out["by_strategy"] if b["pnl"] < 0][:4]
+        out["measure"] = "; ".join(worse) + f" ({src})"
+        out["line"] = (head + " WORSE than 9 in 10 tested weeks in this market: " + "; ".join(worse) + ". Something is "
+                       "wrong; the daily review studies it strategy by strategy today"
+                       + (f" (losses: {', '.join(lost)})" if lost else "") + ".")
+    else:
+        w10, r10 = (rng.get("win") or {}).get("p10"), (rng.get("ret") or {}).get("p10")
+        out["line"] = (head + f" Inside the tested range: 9 in 10 tested weeks in this market won at least "
+                       f"{_pp(w10, False)} of their trades and did better than {_pr(r10)}.")
+    return out
+
+
+def week_ranges(sent: dict, acct: dict | None, calendar: pd.Series, split) -> dict:
+    """What a tested week looks like, per period and market condition: every run of WEEK_SESSIONS sessions in the
+    account replay of the setups the desk sends (the owner's settings, one order per free slot), with the share of
+    the account its closed trades made (realized) and the share of them that won (weeks with WEEK_MIN_TRADES closed).
+    sent: {"2008-2021": frame, "2022-now": frame}. Percentiles p05, p10, p25, p50."""
+    acct = {"max_open": 5, "risk_pct": 1.25, "max_position_pct": 25.0, **{k: v for k, v in (acct or {}).items() if v is not None}}
+    split = pd.Timestamp(split)
+    q = lambda a: {f"p{int(100 * x):02d}": round(float(np.quantile(a, x)), 4) for x in (0.05, 0.10, 0.25, 0.50)}
+    out = {"sessions": WEEK_SESSIONS, "min_trades": WEEK_MIN_TRADES, "periods": {},
+           "about": ("Every run of 5 sessions in the tested account (the setups the desk sends, the owner's settings): "
+                     "'ret' is what its closed trades made as a share of the account, 'win' the share of them that won "
+                     "(runs with 4+ closed). The daily week check compares the live last 5 sessions with these.")}
+    for name, s in (sent or {}).items():
+        if s is None or s.empty:
+            continue
+        cl = calendar[calendar.index < split] if name == "2008-2021" else calendar[calendar.index >= split]
+        if cl.empty:
+            continue
+        closes = []
+        placement_replay(s, int(acct["max_open"]), float(acct["risk_pct"]), float(acct["max_position_pct"]), 1.0, cl,
+                         closes=closes)
+        if not closes:
+            continue
+        days = pd.DatetimeIndex(sorted(pd.to_datetime(cl.index)))
+        c = pd.DataFrame(closes, columns=["ex", "pnl", "win"])
+        pos = days.searchsorted(pd.to_datetime(c["ex"]))
+        keep = pos < len(days)
+        pnl_d, n_d, w_d = np.zeros(len(days)), np.zeros(len(days)), np.zeros(len(days))
+        np.add.at(pnl_d, pos[keep], c["pnl"].values[keep])
+        np.add.at(n_d, pos[keep], 1)
+        np.add.at(w_d, pos[keep], c["win"].values[keep].astype(float))
+        k = WEEK_SESSIONS
+        cp, cn, cw = (np.concatenate([[0.0], np.cumsum(x)]) for x in (pnl_d, n_d, w_d))
+        start = 5000.0
+        j = np.arange(k, len(days) + 1)                    # a window ends on day j-1 and covers days j-k .. j-1
+        pnl_w, n_w, w_w = cp[j] - cp[j - k], cn[j] - cn[j - k], cw[j] - cw[j - k]
+        base = start + cp[j - k]
+        ret_w = np.where(base > 0, pnl_w / base, 0.0)
+        cond = np.asarray(cl.reindex(days).values, dtype=object)[j - 1]
+        per = {}
+        for key in sorted({str(x) for x in cond if x is not None and x == x}) + ["all"]:
+            m = np.ones(len(j), bool) if key == "all" else (cond == key)
+            if m.sum() < 5:
+                continue
+            judged = m & (n_w >= WEEK_MIN_TRADES)
+            per[key] = {"windows": int(m.sum()), "ret": q(ret_w[m]), "neg_share": round(float((ret_w[m] < 0).mean()), 4),
+                        "judged": int(judged.sum()),
+                        "win": q(w_w[judged] / n_w[judged]) if judged.sum() >= 5 else None,
+                        "flag_share": None}
+            # how often the live rule would have fired on these tested weeks (it should be close to 1 in 10)
+            if per[key]["win"]:
+                f = (judged & (w_w / np.maximum(n_w, 1) < per[key]["win"]["p10"])) | (m & (ret_w < per[key]["ret"]["p10"]))
+                per[key]["flag_share"] = round(float(f[m].mean()), 4)
+        out["periods"][name] = per
+    return out
 
 
 # ----------------------------------------------------------------------------- setups left while a slot was free
@@ -409,7 +645,7 @@ def _one_per_day(sent: pd.DataFrame) -> pd.DataFrame:
 
 def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.0, max_pos_pct: float = 14.0,
                      place_mult: float | None = 1.0, calendar: pd.Series | None = None, start_capital: float = 5000.0,
-                     fills_by: str = "score", seed: int = 7, step_down: dict | None = None) -> dict:
+                     fills_by: str = "score", seed: int = 7, step_down: dict | None = None, closes: list | None = None) -> dict:
     """The account day by day on tested setups (filled or not), with the orders it really has to place.
 
     place_mult None: every setup of the day has an order and the best-scored fills are kept (what
@@ -418,7 +654,8 @@ def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.
     by time of day, not by score) until the slots are full, and the orders still working are cancelled.
     calendar: market condition per trading day (index: dates), so days without any setup count as days too.
     step_down: the scans' automatic risk step-down (portfolio.GOVERNOR plus "mode": "either" or "both"), replayed
-    on the account's own realised record: its drawdown from its peak and the last `window` closed trades."""
+    on the account's own realised record: its drawdown from its peak and the last `window` closed trades.
+    closes: a list to receive (exit date, profit, won) for every closed trade (week_ranges reads it)."""
     need = ["signal_date", "ticker", "score", "filled", "ret", "fill", "stop", "exit_date"]
     tr = _one_per_day(sent[[c for c in need + ["stop0"] if c in sent.columns]])
     if tr.empty:
@@ -442,6 +679,8 @@ def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.
                 peak = max(peak, capital)
                 closed.append(pnl > 0)
                 curve.append((ex, capital))
+                if closes is not None:
+                    closes.append((ex, pnl, pnl > 0))
             else:
                 still.append((ex, pnl, dollars))
         open_pos = still
@@ -496,6 +735,8 @@ def placement_replay(sent: pd.DataFrame, max_open: int = 7, risk_pct: float = 2.
     for ex, pnl, dollars in sorted(open_pos, key=lambda x: x[0]):
         capital += pnl
         curve.append((ex, capital))
+        if closes is not None:
+            closes.append((ex, pnl, pnl > 0))
     if not taken:
         return {"trades": 0}
     cv = pd.DataFrame(curve, columns=["date", "equity"]).sort_values("date")
@@ -822,17 +1063,17 @@ def room_brief(chk: dict | None, live: dict | None) -> dict:
 
 # ----------------------------------------------------------------------------- what the daily review flags
 def flags(acct_summary: dict | None, idle: dict | None, port: dict | None, growth_check: dict | None,
-          sizing: dict | None = None) -> list:
+          sizing: dict | None = None, week: dict | None = None) -> list:
     """Weak spots and unused opportunities in the account's growth, each {key, title, measure, kind}. An item with
     "chat": True is a settings decision whose written rule has just been met: it is made from the Swing Desk chat.
     Whole-share rounding (`sizing`) is measured but never flagged: it was tested and decided on Dec 3, 2026."""
     out = []
     s, i, p = acct_summary or {}, idle or {}, port or {}
-    if (s.get("sessions") or 0) >= BEHIND_SESSIONS and s.get("ahead") is not None and s["ahead"] <= -BEHIND_BY:
-        inv = (s.get("invested") or {}).get("avg")
-        out.append({"key": "behind_market", "kind": "weak spot", "title": "The account trails SPY over the same days",
-                    "measure": f"{_pp(s['return'])} vs {_pp(s['spy_return'])} for SPY since {s.get('since')}; "
-                               f"{_pp(inv, False)} invested on average; the invested money earned {_pp(s.get('return_on_invested'))}"})
+    if (week or {}).get("worse_than_tested"):
+        # Dec 3, 2026 (the owner): a bad week is the early warning, judged against tested weeks in the same market
+        # condition. It replaces "the account trails SPY", which judged the desk on the market's rally.
+        out.append({"key": "bad_week", "kind": "weak spot", "title": "A week worse than 9 in 10 tested weeks in this market",
+                    "measure": f"{week['from']} to {week['to']}: {week['measure']}"})
     if (i.get("graded") or 0) >= IDLE_MIN and (i.get("win_rate") or 0) >= IDLE_WIN:
         out.append({"key": "idle_capital", "kind": "opportunity", "title": "A+ setups filled on paper while a slot stood empty",
                     "measure": f"{i['setups_left']} with no order on {i['free_slot_days']} free-slot days of the last {i['window']} "

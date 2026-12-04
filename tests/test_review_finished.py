@@ -72,7 +72,7 @@ def test_the_backup_check_asks_for_the_finished_mark_and_runs_an_unfinished_revi
     learn = (gen / "learning.md").read_text()
     assert '"account_room" says where a new strategy can add to the account' in learn
     assert "every weakness and every unused opportunity" in learn and '"Weak spots and opportunities"' in learn
-    assert 'the "Account:" and "Free slots:" lines from insights' in learn
+    assert 'the "Performance:", "Week check:", "Account:" and "Free slots:" lines from insights' in learn
     assert "The number of positions, the position size and the risk per trade are my settings" in learn
     assert b.rstrip().endswith(learn.rstrip()[-400:])                          # the backup carries the review's own text
 

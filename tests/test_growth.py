@@ -46,7 +46,10 @@ def test_the_account_is_measured_against_the_same_money_in_spy():
     assert s["positions"] == {"max": 2, "avg": 0.6, "lately": 0.5, "today": 0, "free_slot_days_lately": 6, "window": 6}
     assert s["invested"]["avg"] == pytest.approx(np.mean([0.5, 5000 / 10500, 5000 / 11000, 0, 0]), abs=1e-3)
     assert s["return_on_invested"] == pytest.approx(1000 / 3000, abs=1e-3)    # 1,000 earned on 3,000 invested on average
-    assert "against +5.0% for SPY over the same days (5.0 points ahead" in s["line"]
+    # Dec 3, 2026 (the owner): the line leads with the portfolio's own result; SPY is one reference sentence at the end
+    assert s["line"].startswith("Account: $10,700, +10.0% since ") and "(+$1,000 after money moved in or out)" in s["line"]
+    assert "For reference only (it changes nothing): the same money held in SPY since " in s["line"] and "(+5.0%)." in s["line"]
+    assert "points ahead" not in s["line"] and "points behind" not in s["line"]
     assert "The money that was invested earned +33.3%" in s["line"]
 
 
@@ -191,16 +194,20 @@ def test_what_the_account_shows_is_tracked_as_work_weak_spots_and_opportunities_
     idle = {"graded": 6, "wins": 6, "win_rate": 1.0, "avg_ret": 0.021, "setups_left": 7, "free_slot_days": 8, "window": 10,
             "account_effect": 0.011, "orders_never_reached": 4}
     port = {"beyond_slots": {"n": 40, "win_rate": 0.95, "avg_ret": 0.02}, "within_slots": {"n": 20, "win_rate": 0.85, "avg_ret": 0.02}}
-    fl = GR.flags(acct, idle, port, None)
-    # setups beyond the slots winning as often is not a flag by itself: the position count is decided by its written rule
-    assert {f["key"]: f["kind"] for f in fl} == {"behind_market": "weak spot", "idle_capital": "opportunity"}
-    assert "31% invested on average" in fl[0]["measure"] and "6 of 6 won" in fl[1]["measure"]
-    assert GR.flags(dict(acct, sessions=10), dict(idle, graded=3), {}, None) == []      # too little to call anything
+    week = {"worse_than_tested": True, "from": "2026-11-27", "to": "2026-12-03",
+            "measure": "1 of 5 closed trades won, where 9 in 10 tested weeks had at least 50% (2022-now, bull_calm)"}
+    fl = GR.flags(acct, idle, port, None, None, week)
+    # setups beyond the slots winning as often is not a flag by itself: the position count is decided by its written rule;
+    # and trailing SPY (here by 3.3 points over 25 sessions) is no longer a weak spot at all (the owner, Dec 3, 2026)
+    assert {f["key"]: f["kind"] for f in fl} == {"bad_week": "weak spot", "idle_capital": "opportunity"}
+    assert "1 of 5 closed trades won" in fl[0]["measure"] and "6 of 6 won" in fl[1]["measure"]
+    assert GR.flags(acct, dict(idle, graded=3), {}, None) == []                          # trailing SPY flags nothing
+    assert GR.flags(dict(acct, sessions=10), dict(idle, graded=3), {}, None, None, {"worse_than_tested": False}) == []
     found = W.detect({}, {}, {}, {}, {}, None, today=dt.date(2026, 12, 3), extra={"growth_flags": fl})
-    assert [f["key"] for f in found] == ["behind_market", "idle_capital"] and found[1]["kind"] == "opportunity"
+    assert [f["key"] for f in found] == ["bad_week", "idle_capital"] and found[1]["kind"] == "opportunity"
     doc, s = W.update(None, found, dt.date(2026, 12, 3))
     assert doc["items"]["idle_capital"]["kind"] == "opportunity" and all(i["needs_study"] for i in s["open"])
-    assert "Weak spots the desk is working on: The account trails SPY" in s["line"]
+    assert "Weak spots the desk is working on: A week worse than 9 in 10 tested weeks in this market" in s["line"]
     assert "Opportunities the desk is working on: A+ setups filled on paper while a slot stood empty (" in s["line"]
     W.act(doc, "idle_capital", "6 of 6 left without an order won; 4 placed orders never reached their limit", "an own design for quiet days was tested today",
           "monitoring", "2026-12-15", dt.datetime(2026, 12, 3, 15, 30))

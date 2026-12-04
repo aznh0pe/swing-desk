@@ -493,6 +493,8 @@ async function autoExpireOrders() {
 function uid(prefix) { return prefix + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 function monthKey(d) { return String(d || "").slice(0, 7); }
 function quarterOf(d) { const y = +d.slice(0, 4), m = +d.slice(5, 7); return y + "-Q" + (Math.floor((m - 1) / 3) + 1); }
+// Monday of the week a date falls in (dates are plain YYYY-MM-DD in Pacific time)
+function weekStartOf(d) { const t = new Date(String(d).slice(0, 10) + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); }
 function toast(msg, ms = 4200) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; t.setAttribute("role", "status"); document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
 function settings() { return Object.assign({ initial_balance: 5000, income_default_pct: 30, max_open_positions: 5, risk_pct: 2.0, max_position_pct: 25 }, S.settings || {}); }
 
@@ -904,13 +906,17 @@ function postRender() { const hooks = postRenderHooks; postRenderHooks = []; hoo
 // ---------------------------------------------------------------- overview
 function viewOverview() {
   const f = funds(); const all = closedTrades(); const today = todayPT();
+  const ex = (t) => String(t.exit_date || "").slice(0, 10);
+  const dtd = statsOf(all.filter((t) => ex(t) === today));
+  const wtd = statsOf(all.filter((t) => ex(t) >= weekStartOf(today) && ex(t) <= today));
   const mtd = statsOf(all.filter((t) => monthKey(t.exit_date) === today.slice(0, 7)));
   const qtd = statsOf(all.filter((t) => quarterOf(String(t.exit_date)) === quarterOf(today)));
+  const ytd = statsOf(all.filter((t) => ex(t).slice(0, 4) === today.slice(0, 4)));
   const hist = statsOf(all);
   const st = settings();
   const ret = (f.capital - (num(st.initial_balance) || 5000) - f.deposit - f.withdrawal);
-  const sel = { month: mtd, qtd: qtd, all: hist }[S.perf];
-  const selLabel = { month: "This month", qtd: "Quarter to date", all: "All time" }[S.perf];
+  const sel = { day: dtd, week: wtd, month: mtd, qtd: qtd, ytd: ytd, all: hist }[S.perf] || mtd;
+  const selLabel = { day: "Today", week: "This week (from Monday)", month: "This month", qtd: "Quarter to date", ytd: "This year", all: "All time" }[S.perf] || "This month";
   const last = S.scans.find((x) => x.status !== "closed" && x.market) || S.scans.find((x) => x.status !== "closed");
   let html = attentionBanner() + `<section class="section"><div class="section-head"><h2>Portfolio</h2><span class="meta">Started with ${money(st.initial_balance)} · sizing uses trading capital after income withdrawals</span></div>
   <div class="grid g-kpi">
@@ -923,8 +929,9 @@ function viewOverview() {
   </div></section>`;
   html += positionsSection("overview");
   html += `<section class="section"><div class="section-head"><h2>Performance</h2>
-    <div class="seg" role="group" aria-label="Period">${[["month", "Monthly"], ["qtd", "QTD"], ["all", "Historical"]].map(([k, l]) => `<button type="button" data-perf="${k}" aria-pressed="${S.perf === k}">${l}</button>`).join("")}</div>
+    <div class="seg" role="group" aria-label="Period">${[["day", "Today"], ["week", "Week"], ["month", "Month"], ["qtd", "QTD"], ["ytd", "YTD"], ["all", "Historical"]].map(([k, l]) => `<button type="button" data-perf="${k}" aria-pressed="${S.perf === k}">${l}</button>`).join("")}</div>
     <span class="meta">${selLabel}</span></div>
+    ${periodResults()}
     <div class="grid g-kpi">
       ${kpi("Realized P&L", smoney(sel.pnl || 0), sel.n ? `${sel.n} closed trade${sel.n === 1 ? "" : "s"}` : "No closed trades in this period")}
       ${kpi("Win rate", sel.n ? pct(sel.winRate) : "–", sel.n ? `${sel.wins} wins · ${sel.n - sel.wins} losses` : "")}
@@ -944,6 +951,25 @@ function viewOverview() {
   postRenderHooks.push(drawEquity, drawMonthly);
   return html;
 }
+// Dec 3, 2026 (the owner): the portfolio judged on its own results, today, this week, this month, this year and in
+// total, from the daily review's record (learning/account: marked at each close, after money moved in or out), with
+// the week check: the last 5 sessions against tested weeks in the same kind of market. SPY is not shown here.
+function periodResults() {
+  const s = S.learning?.account?.summary; const ps = s?.periods;
+  if (!ps || !ps.length) return "";
+  const tot = ps.find((p) => p.key === "total");
+  const name = { day: "Today", week: "This week", month: "This month", year: "This year" };
+  const rows = ps.filter((p) => p.key === "day" || p.key === "total" || !tot || p.from !== tot.from).map((p) => {
+    const lbl = p.key === "total" ? `Since ${esc(dtDay(p.from))}` : name[p.key] + (p.key === "week" ? ` <span class="muted small">from ${esc(dtDay(p.from))}</span>` : "");
+    const r = num(p.return), d = r !== null && Math.abs(r) < 0.01 ? 2 : 1;
+    return `<tr><td>${lbl}</td><td class="n ${signCls(r)}">${r === null ? "–" : spct(100 * r, d)}</td><td class="n ${signCls(p.pnl)}">${smoney(num(p.pnl) || 0)}</td>`
+      + `<td class="n">${p.closed ? `${esc(p.won)} of ${esc(p.closed)}` : "none"}</td><td class="n">${p.closed ? pct(100 * p.win_rate, 0) : "–"}</td></tr>`;
+  }).join("");
+  const w = s.week_check; const wl = w?.line ? `<div class="banner ${w.worse_than_tested ? "warn" : "info"}" style="margin-top:8px">${esc(w.line)}</div>` : "";
+  return `<div class="panel" style="margin-bottom:12px"><div class="section-head"><h3>Portfolio results</h3><span class="meta">As of the ${esc(dtDay(s.asof || ps[0].to))} close · return after money moved in or out, open positions marked</span></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Period</th><th class="n">Return</th><th class="n">Profit</th><th class="n">Trades won</th><th class="n">Win rate</th></tr></thead><tbody>${rows}</tbody></table></div>${wl}</div>`;
+}
+function dtDay(d) { const t = new Date(String(d).slice(0, 10) + "T12:00:00Z"); return isNaN(t) ? String(d || "") : t.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); }
 function kpi(k, v, s) { return `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${s ? `<span class="s">${s}</span>` : ""}</div>`; }
 function monthlyTable(all) {
   const by = {};

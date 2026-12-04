@@ -117,13 +117,24 @@ nearing 45% of its size. A warning is a run problem.
   holds in both periods and the promotion check. One left three review days with nothing recorded is a run problem
   with a phone alert; a fix that needs an engine change is made from the Swing Desk chat the same day.
 - Keep growing the portfolio (Dec 3, 2026). The account is measured as a whole in every daily review
-  (engine/growth.py, learning/account): its return against the same money put into SPY on the same days, how much
-  of it was invested, how many position slots were in use, and the A+ setups that filled on paper while a slot
-  stood empty, by why. Every Saturday the tested setups are replayed through the account in both periods
-  (grading.growth_check): one order per free slot against more, other position counts and sizes, a faster top-up
-  pace, and where the account has free slots and nothing to place, which is where the research step aims new
-  strategies. What these show is tracked like any weak spot (behind_market, idle_capital, orders_per_slot,
-  topup_pace).
+  (engine/growth.py, learning/account): its own results today, this week, this month, this year and since its
+  start, how much of it was invested, how many position slots were in use, and the A+ setups that filled on paper
+  while a slot stood empty, by why. Every Saturday the tested setups are replayed through the account in both
+  periods (grading.growth_check): one order per free slot against more, other position counts and sizes, a faster
+  top-up pace, where the account has free slots and nothing to place (which is where the research step aims new
+  strategies), and what a tested week looks like in each market condition ("week_ranges"). What these show is
+  tracked like any weak spot (bad_week, idle_capital, orders_per_slot, topup_pace).
+- The portfolio is judged on its own results (the owner, Dec 3, 2026, 7:40 PM: "it shouldn't be based on how SPY
+  is performing, but how the portfolio is doing every day and how it's performing each week, month, year and total
+  in aggregate"). The early warning is the week: every daily review compares the last five sessions with tested
+  weeks in the same market condition, and a week worse than 9 in 10 of them (by the share of trades won, with four
+  or more closed, or by what the closed trades made) is something wrong: a weak spot studied strategy by strategy
+  the same day and fixed where the desk can fix it. On the tested weeks this fires about one week in nine. SPY is
+  one reference line on the total (over a year it says whether the desk earned more than an index fund) and
+  triggers nothing; until Dec 3 a weak spot opened when the account trailed SPY over 20 sessions, which judged the
+  desk on how much the market rallied. Nothing the account measures ever limits A+ setups: every A+ setup is its
+  own alert, the sector and strategy limits only choose the top picks, and the weekly minimum is a floor that
+  top-ups fill, never a ceiling. Results change only position size, through the risk step-down after a drawdown.
 - The risk settings are decided by written rules on both periods (the owner, Dec 3, 2026, 12:55 PM: "you're the
   professional here. use data, research, facts, insights, and everything to factor the best decision"). The rules
   are in engine/growth.py above risk_verdict and are judged every Saturday on the live book (grading.growth_check,
