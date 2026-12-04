@@ -194,7 +194,7 @@ def test_the_digest_says_what_is_new_and_posts_mornings_only_when_something_came
     assert w[0][0]["collection"] == "runs" and w[0][0]["doc_id"] == "attention-2026-12-04-evening"
     saved = json.loads(pathlib.Path(w[0][0]["file_path"]).read_text())
     # the next morning: nothing new, so nothing is posted; what is left is "still open"
-    _w(st, "runs", saved["id"], **{k: v for k, v in saved.items() if k != "id"})
+    _w(st, "runs", saved["id"], **{k: v for k, v in saved.items() if k != "id"}, posted_at="2026-12-04T18:28:00-08:00")
     sat = dt.datetime(2026, 12, 5, 6, 13, tzinfo=cal.PT)
     m = A.collect(st, sat)
     assert m["slot"] == "morning" and not m["post"] and not any(x["new"] for x in m["needs_you"] + m["problems"])
@@ -228,3 +228,15 @@ def test_the_attention_export_reads_only_small_pieces_and_the_chat_runs_it_twice
     rb = (ROOT / "engine" / "runbook.py").read_text()
     assert "Everything that needs the owner goes to the Swing Desk chat (the owner, Dec 4, 2026, 8:40 AM" in rb
     assert "runs/attention-<date>-<morning|evening>" in rb and "learning/questions" in rb
+
+
+def test_a_summary_the_chat_never_posted_is_flagged_so_the_owner_hears_of_it(tmp_path):
+    st = tmp_path / "st"
+    _w(st, "runs", "attention-2026-12-03-evening", date="2026-12-03", slot="evening", at="2026-12-03T18:13:00-08:00",
+       post=True, keys=[])
+    d = A.collect(st, FRI_EVE)
+    assert d["checkin_missing"] == "attention-2026-12-03-evening" and d["post"]
+    assert d["problems"][0]["run"] == "Swing Desk chat check-in" and "was never posted in this chat" in d["problems"][0]["text"]
+    _w(st, "runs", "attention-2026-12-03-evening", date="2026-12-03", slot="evening", at="2026-12-03T18:13:00-08:00",
+       post=True, keys=[], posted_at="2026-12-03T18:29:00-08:00")
+    assert "checkin_missing" not in A.collect(st, FRI_EVE)

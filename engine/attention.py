@@ -4,11 +4,13 @@ The owner, Dec 4, 2026, 8:40 AM: "for all tasks related to this project, if ther
 or feedback for any given day, make sure to summarize and put the details here in this chat. it doesn't make sense for
 me to check every scheduled task. hence, make sure they are said in this chat so there's clear follow ups".
 
-How it works. A digest run (a scheduled task at 6:13 AM and 6:13 PM PT every day) exports what the runs left in the
+How it works. A digest run (a scheduled task at 6:13 PM PT every day) exports what the runs left in the
 dashboard (`engine.export plan attention`: the last two days of scans and journal entries, two weeks of alerts, the
 receipts, and the small learning documents), runs `python3 -m engine.attention digest`, and saves the result as one
-small document, runs/attention-<date>-<morning|evening>. A check-in in the Swing Desk chat (6:27 AM and 6:27 PM) reads
-that document, fixes the problems that are Claude's to fix, and posts the rest for the owner.
+small document, runs/attention-<date>-<morning|evening>. A check-in in the Swing Desk chat (6:27 PM) reads that
+document, fixes the problems that are Claude's to fix, posts the rest for the owner and stamps it posted_at. A check-in
+in the chat cannot repeat by itself: each one schedules the next evening's first, and a digest that finds yesterday's
+summary never posted says so (CHAT CHECK-IN MISSING), so the digest run alerts the owner's phone.
 
 What it gathers, the same things the dashboard's banners ask about (dashboard/index.html attentionBanner), plus what
 only the owner can answer:
@@ -409,6 +411,16 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
     doc = {"id": f"attention-{day.isoformat()}-{slot}", "date": day.isoformat(), "slot": slot, "at": now.isoformat(timespec="seconds"),
            "needs_you": needs, "stops_waiting": stops, "problems": opn, "fixed": fixed_new, "runs": runs, "today": today,
            "post": post, "keys": sorted({x["key"] for x in needs + opn} | ({f["key"] for f in fixed} if post else set()))}
+    # the chat posts each evening digest and stamps it posted_at. A check-in in the chat can only schedule the next one
+    # (it cannot repeat by itself), so a broken chain shows here: yesterday's digest was meant to be posted and was not
+    eves = sorted((r for r in receipts if str(r.get("id", "")).startswith("attention-") and r.get("slot") == "evening"
+                   and str(r.get("date") or "") < day.isoformat()), key=lambda r: str(r.get("date")))
+    if eves and eves[-1].get("post") and not eves[-1].get("posted_at"):
+        doc["checkin_missing"] = eves[-1]["id"]
+        doc["problems"].insert(0, {"key": _key("checkin", eves[-1]["id"]), "run": "Swing Desk chat check-in", "doc": f"runs/{eves[-1]['id']}",
+                                   "text": f"The summary {eves[-1]['id']} was never posted in this chat: the chat's check-in did not run. "
+                                           "Post it now and schedule the next check-in.", "new": True})
+        doc["post"] = True
     try:
         from . import version as V
         doc["engine"] = V.info().get("fingerprint")
@@ -491,6 +503,8 @@ def main(argv=None):
     print(doc["summary_md"])
     print(f"\nDIGEST {doc['id']}: {len(doc['needs_you'])} need the owner, {len(doc['problems'])} open problems, "
           f"post={str(doc['post']).lower()}")
+    if doc.get("checkin_missing"):
+        print(f"CHAT CHECK-IN MISSING: {doc['checkin_missing']} was never posted in the Swing Desk chat.")
     print(f"WRITE: python3 -m engine.writes show {w}")
 
 
