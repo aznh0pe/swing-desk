@@ -354,6 +354,68 @@ def _names(tree) -> tuple[set, set]:
     return names - funcs, funcs
 
 
+# Dec 3, 2026: the daily review wrote "rs_pct >= 90" in a state scan's base trade; rs_pct runs 0 to 1, so the
+# condition could never hold, the trade had no signals and the scan crashed instead of saying so. A comparison of one
+# of these readings with a number outside its range is either never true or always true: both are a scale mistake,
+# and the check refuses the spec with the fix, before anything runs.
+RANGES = {
+    "rs_pct": (0.0, 1.0, "a percentile from 0 to 1 (0.90 = stronger than 90% of the list)"),
+    "ibs": (0.0, 1.0, "where the close sits in the day's range, 0 (the low) to 1 (the high)"),
+    "breadth50": (0.0, 1.0, "the share of the list above its 50-day average, 0 to 1"),
+    "breadth200": (0.0, 1.0, "the share of the list above its 200-day average, 0 to 1"),
+    "sector_up": (0.0, 1.0, "the share of the ticker's sector that is up, 0 to 1"),
+    "spy_above200": (0.0, 1.0, "1 when SPY is above its 200-day average, else 0"),
+    "is_etf": (0.0, 1.0, "1 or 0"), "is_stock": (0.0, 1.0, "1 or 0"), "is_lev": (0.0, 1.0, "1 or 0"),
+    "atr_pct": (0.0, 1.0, "the ATR as a fraction of the price (0.03 = 3%)"),
+    "rsi2": (0.0, 100.0, "0 to 100"), "rsi3": (0.0, 100.0, "0 to 100"), "rsi14": (0.0, 100.0, "0 to 100"),
+    "spy_rsi2": (0.0, 100.0, "0 to 100"),
+    "dow": (0.0, 4.0, "0 (Monday) to 4 (Friday)"),
+}
+_FLIP = {ast.Gt: ast.Lt, ast.GtE: ast.LtE, ast.Lt: ast.Gt, ast.LtE: ast.GtE, ast.Eq: ast.Eq, ast.NotEq: ast.NotEq}
+
+
+def _const(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _const(node.operand)
+        return None if v is None else (-v if isinstance(node.op, ast.USub) else v)
+    return None
+
+
+def range_problems(expr: str) -> list[str]:
+    """Comparisons of a bounded reading (RANGES) with a number outside its range: never true or always true."""
+    try:
+        tree = ast.parse(str(expr), mode="eval")
+    except Exception:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Compare):
+            continue
+        sides = [node.left] + list(node.comparators)
+        for left, op, right in zip(sides[:-1], node.ops, sides[1:]):
+            name, num, o = None, None, type(op)
+            if isinstance(left, ast.Name) and _const(right) is not None:
+                name, num = left.id, _const(right)
+            elif isinstance(right, ast.Name) and _const(left) is not None:
+                name, num, o = right.id, _const(left), _FLIP.get(type(op))
+            if name not in RANGES or o is None:
+                continue
+            lo, hi, what = RANGES[name]
+            never = ((o in (ast.Gt, ast.GtE) and (num > hi or (o is ast.Gt and num == hi)))
+                     or (o in (ast.Lt, ast.LtE) and (num < lo or (o is ast.Lt and num == lo)))
+                     or (o is ast.Eq and not lo <= num <= hi))
+            always = ((o in (ast.Lt, ast.LtE) and num > hi) or (o in (ast.Gt, ast.GtE) and num < lo)
+                      or (o is ast.NotEq and not lo <= num <= hi))
+            if not (never or always):
+                continue
+            hint = f" (for {num:g}% write {num / 100:g})" if hi == 1.0 and 1.0 < abs(num) <= 100.0 else ""
+            out.append(f"'{expr}': {name} is {what}, so comparing it with {num:g} is "
+                       f"{'never true (the rule would have no signals)' if never else 'always true (it filters nothing)'}{hint}")
+    return out
+
+
 def validate(spec: dict) -> list[str]:
     errs = []
     if not isinstance(spec, dict):
@@ -416,6 +478,11 @@ def validate(spec: dict) -> list[str]:
         badf = funcs - set(FUNCS)
         if badf:
             errs.append(f"unknown function(s) {sorted(badf)} in '{e}'")
+    for c in cs or [{}]:      # every grid variant: a scale mistake can sit in a placeholder's value
+        for e in list(conds):
+            for msg in range_problems(subst(e, c)):
+                if msg not in errs:
+                    errs.append(msg)
     try:
         for c in cs:
             dyn = str(subst(spec.get("exit", "none"), c)).strip("'\"")

@@ -1161,7 +1161,13 @@ def state_scan(spec: dict, ind: dict, P: dict, split, buckets=(0, 0.1, 0.25, 0.5
     split = pd.Timestamp(split)
     plan = R.build_plan(spec, ind, P, S.base_masks(ind, P), spec.get("params") or {})
     t = B.simulate(plan, ind, P, include_unfilled=False)
+    # Dec 3, 2026: a base trade that matched nothing came back as an empty table with no columns, and the scan crashed
+    # on KeyError 'filled' instead of saying so. Now it returns an answer that says the base has no trades.
+    if t is None or t.empty or not {"filled", "ret", "signal_date"} <= set(t.columns):
+        return empty_scan(spec)
     t = t[t["filled"] & t["ret"].notna()]
+    if t.empty:
+        return empty_scan(spec, signals=True)
     mk = ind["market"]
     cols = {}
     for k, fn in STATE_MARKET.items():
@@ -1248,6 +1254,18 @@ def state_scan(spec: dict, ind: dict, P: dict, split, buckets=(0, 0.1, 0.25, 0.5
     return out
 
 
+def empty_scan(spec: dict, signals: bool = False) -> dict:
+    """The state scan's answer when the base trade has no filled trades: a plain note, the same keys, nothing to read."""
+    why = ("its signals never filled" if signals else
+           "its conditions matched no ticker on any day in 2008-now")
+    return {"base": {"train": {"n": 0}, "oos": {"n": 0}}, "empty": True, "market": {}, "stock": {}, "standouts": [],
+            "today_standouts": [], "all_weather_standouts": [], "by_condition": {}, "today": None,
+            "note": (f"No signals: the base trade of {spec.get('id')} has no filled trades ({why}). Check each condition's "
+                     "scale and direction (rs_pct, ibs and breadth run 0 to 1; rsi2 runs 0 to 100) and loosen the base "
+                     "before scanning; nothing was lost."),
+            "how_to_read": "The base trade had no filled trades, so there is nothing to bucket."}
+
+
 def cmd_states(spec_file, data_dir, out_dir, split="2022-01-01"):
     spec = json.loads(pathlib.Path(spec_file).read_text())
     spec = spec[0] if isinstance(spec, list) else spec
@@ -1261,7 +1279,7 @@ def cmd_states(spec_file, data_dir, out_dir, split="2022-01-01"):
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "states.json").write_text(json.dumps(res, indent=1))
-    show = {"base": res["base"], "today": res.get("today"), "by_condition": res.get("by_condition"),
+    show = {**({"note": res["note"]} if res.get("note") else {}), "base": res["base"], "today": res.get("today"), "by_condition": res.get("by_condition"),
             "all_weather_standouts": (res.get("all_weather_standouts") or [])[:10],
             "today_standouts": (res.get("today_standouts") or [])[:12],
             "standouts": res["standouts"][:25], "how_to_read": res["how_to_read"],

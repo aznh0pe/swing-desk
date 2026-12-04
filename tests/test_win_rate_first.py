@@ -237,3 +237,38 @@ def test_the_account_line_says_when_more_was_open_than_the_settings_allow():
             f"{GR._day_label('2026-11-20')} (the limit is 7 positions, and above 100% the account is borrowing).") in s["line"]
     calm = GR.summary({**doc, "days": [r for r in rows if r[4] <= 7]})
     assert "over_limit" not in calm and "more was open than the settings allow" not in calm["line"]
+
+
+# ----------------------------------------------------------------------------- Dec 3, 2026: the state scan's crash
+def test_a_reading_compared_with_a_number_outside_its_range_is_refused_before_anything_runs():
+    from engine import rules as R
+    spec = {"id": "R_TEST_SCALE", "label": "t", "family": "Mean reversion", "about": "t", "universe": "all",
+            "conditions": ["close > sma200", "rs_pct >= 90", "rsi2 < 10"], "entry": {"kind": "limit_next", "price": "close"},
+            "stop": {"atr": 2}, "target": {"atr": 1}, "exit": "sma5", "max_hold": 5}
+    errs = R.validate(spec)
+    assert any("rs_pct" in e and "never true" in e and "write 0.9" in e for e in errs)
+    assert R.validate({**spec, "conditions": ["close > sma200", "rs_pct >= 0.9", "rsi2 < 10"]}) == []
+    # a placeholder's grid value is checked too, and "always true" is a scale mistake as well
+    grid = {**spec, "conditions": ["ibs < {b}"], "params": {"b": 0.2}, "grid": {"b": [0.2, 20]}}
+    assert any("ibs" in e and "always true" in e for e in R.validate(grid))
+    assert R.range_problems("0.1 < rs_pct < 0.9") == [] and R.range_problems("90 <= rs_pct")
+    assert R.range_problems("rsi2 > 150") and R.range_problems("breadth50 >= 0.4 and rsi2 < 5") == []
+    for f in sorted((ROOT / "engine").glob("research_*.json")):      # no idea on file trips it
+        for sp in json.loads(f.read_text()):
+            assert not [e for e in R.validate(sp) if "so comparing it with" in e], sp.get("id")
+
+
+def test_a_state_scan_whose_base_has_no_trades_says_so_instead_of_crashing(monkeypatch):
+    from engine import backtest as B
+    from engine import research as RS
+    from engine import rules as R
+    monkeypatch.setattr(R, "build_plan", lambda *a, **k: {})
+    monkeypatch.setattr(RS.S, "base_masks", lambda *a, **k: {})
+    spec = {"id": "R_EMPTY_BASE"}
+    monkeypatch.setattr(B, "simulate", lambda *a, **k: pd.DataFrame())           # what simulate returns on no signals
+    res = RS.state_scan(spec, {"market": pd.DataFrame()}, {}, "2022-01-01")
+    assert res["empty"] and res["base"] == {"train": {"n": 0}, "oos": {"n": 0}} and res["standouts"] == []
+    assert res["note"].startswith("No signals: the base trade of R_EMPTY_BASE has no filled trades") and "0 to 1" in res["note"]
+    unfilled = pd.DataFrame({"signal_date": pd.to_datetime(["2015-01-05"]), "ticker": ["A"], "filled": [False], "ret": [np.nan]})
+    monkeypatch.setattr(B, "simulate", lambda *a, **k: unfilled)
+    assert "never filled" in RS.state_scan(spec, {"market": pd.DataFrame()}, {}, "2022-01-01")["note"]
