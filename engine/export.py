@@ -56,6 +56,10 @@ TASKS = {
     "housekeeping": {"old_scans": KEEP_SCAN_DAYS, "list": ["runs"], "old_alerts": ARCHIVE_ALERTS_DAYS,
                      "old_journal": JOURNAL_KEEP_DAYS, "research_index": True, "vault": True},
     "docs": {"list": ["docs"], "digests": True},
+    # Dec 4, 2026 (the owner: everything that needs him goes to the Swing Desk chat): the attention digest reads the last
+    # two days of runs, two weeks of alerts, the receipts and four small learning documents (engine/attention.py)
+    "attention": {"list": ["config", "runs"], "alerts_days": 14, "scans_days": 2, "journal_days": 2,
+                  "get": [("learning", "account"), ("learning", "weakspots"), ("learning", "questions"), ("learning", "review_log")]},
 }
 
 PAGING = ("paged: while the result returns a cursor (nextCursor), make the same call again with that cursor added "
@@ -81,11 +85,15 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
 
     for c in spec.get("list", []):
         call("list", c, {"limit": PAGE.get(c, DEFAULT_PAGE)}, f"{PAGING}; {HALVE}")
-    if spec.get("alerts"):
-        since = _since(today, ALERTS_DAYS)
+    if spec.get("alerts") or spec.get("alerts_days"):
+        days = spec.get("alerts_days") or ALERTS_DAYS
+        since = _since(today, days)
         call("query", "alerts", {"where": [["created_at", ">=", since]], "limit": PAGE["alerts"]},
-             f"alerts created in the last {ALERTS_DAYS} days, {PAGING}; {HALVE}; {NO_WHERE}")
+             f"alerts created in the last {days} days, {PAGING}; {HALVE}; {NO_WHERE}")
         marker["windows"]["alerts"] = {"field": "created_at", "since": since}
+    for coll, did in spec.get("get", []):
+        calls.append(f'ArtifactData action "get" on url {artifact}, collection "{coll}", doc_id "{did}", out_dir "{out}" '
+                     f'(one small document; it may not exist yet, then go on)')
     if spec.get("newest_scans"):
         call("query", "scans", {"order_by": {"field": "started_at", "direction": "desc"}, "limit": NEWEST_SCANS},
              f"the newest {NEWEST_SCANS} scans, one page; if it is refused as too large, run it again with limit 3")

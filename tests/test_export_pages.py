@@ -33,7 +33,8 @@ def _calls(task):
     for c in calls:
         if 'action "get"' in c:            # Dec 1, 2026: named documents (the digests, the vault's description), no paging
             assert re.match(r'ArtifactData action "get" on url \S+, collection "archive", doc_id "digest-(journal|ops)-\d{4}", out_dir "/tmp/x"', c) \
-                or re.match(rf'ArtifactData action "get" on url {VT.current(TODAY)["url"]}, collection "meta", doc_id "vault", out_dir "/tmp/x/vault"', c), c
+                or re.match(rf'ArtifactData action "get" on url {VT.current(TODAY)["url"]}, collection "meta", doc_id "vault", out_dir "/tmp/x/vault"', c) \
+                or re.match(r'ArtifactData action "get" on url \S+, collection "learning", doc_id "(account|weakspots|questions|review_log)", out_dir "/tmp/x" \(one small document', c), c
             continue
         m = re.match(r'ArtifactData action "(\w+)" on url (\S+), collection "(\w+)", query (\{.*\}), out_dir "(/tmp/x|/tmp/x/vault(?:_\d+)?)" \((.*)\)$', c)
         assert m, c

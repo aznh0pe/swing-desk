@@ -1,0 +1,498 @@
+"""Everything that needs the owner, gathered for the Swing Desk chat twice a day.
+
+The owner, Dec 4, 2026, 8:40 AM: "for all tasks related to this project, if there's anything that needs my attention
+or feedback for any given day, make sure to summarize and put the details here in this chat. it doesn't make sense for
+me to check every scheduled task. hence, make sure they are said in this chat so there's clear follow ups".
+
+How it works. A digest run (a scheduled task at 6:13 AM and 6:13 PM PT every day) exports what the runs left in the
+dashboard (`engine.export plan attention`: the last two days of scans and journal entries, two weeks of alerts, the
+receipts, and the small learning documents), runs `python3 -m engine.attention digest`, and saves the result as one
+small document, runs/attention-<date>-<morning|evening>. A check-in in the Swing Desk chat (6:27 AM and 6:27 PM) reads
+that document, fixes the problems that are Claude's to fix, and posts the rest for the owner.
+
+What it gathers, the same things the dashboard's banners ask about (dashboard/index.html attentionBanner), plus what
+only the owner can answer:
+  needs_you   orders whose result is not recorded ("did it fill?"), exits waiting for him, days with more open than his
+              settings allow, settings evidence that is his call, and questions asked in the chat (learning/questions)
+              until he answers them;
+  problems    a scheduled run that did not run (and was not recovered by its backup), and problems inside the runs
+              that are not marked fixed yet (scans' run_issues, the journal's issues, the chat's own receipts), and
+              messages written for the Swing Desk chat ("Tell Claude in the Swing Desk chat");
+  fixed       problems marked fixed (issues_resolved), so the owner sees what was done;
+  today       the portfolio's own results and the week check, the setups sent, promotions and changes, weak spots
+              worked on.
+Every item has a stable key. An item that was in the previous digest is "still open", not new: an evening digest
+always posts (a short all-clear when nothing needs him), a morning digest only when something new came up.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import pathlib
+import re
+
+from . import calendar as cal
+from . import portfolio as PF
+
+# Mirrors the dashboard's RUN_PLAN (dashboard/index.html): when each weekday run is due, from when a scan counts as
+# that run, its backup check, and how long a run takes (a run is only "missed" once its backup has had its time).
+RUNS = [
+    {"key": "premarket", "label": "Pre-market check", "at": "05:17", "from": "05:05", "backup": "05:47", "dur": 20, "modes": ["premarket"]},
+    {"key": "preclose", "label": "Pre-close exit scan", "at": "12:25", "from": "12:20", "backup": "12:38", "dur": 20,
+     "modes": ["preclose", "postclose"], "half": {"at": "09:20", "from": "09:15", "backup": "09:33"}},
+    {"key": "postclose", "label": "Post-close setup scan", "at": "14:05", "from": "13:55", "backup": "14:53", "dur": 45,
+     "modes": ["postclose"], "half": {"from": "10:55"}},
+    {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "16:23", "dur": 50, "journal": True},
+]
+WEEKLY = {"key": "weekly", "label": "Weekly recalibration", "at": "10:14", "backup": "10:23", "dur": 60}
+WEEKEND = {"key": "weekend", "label": "Weekend refresh of next week's setups", "at": "16:17", "from": "16:05",
+           "backup": "17:07", "dur": 45}
+MORNING_BEFORE = "12:00"      # a digest made before noon (PT) is the morning one
+ASK_SESSIONS = 3              # an order never marked placed is asked about this many sessions (scan.UNMARKED_ASK_SESSIONS)
+EXIT_SESSIONS = 3             # exits waiting for the owner: created within this many sessions
+SETTING_KEYS = ("capacity", "risk_per_trade")   # weak-spot tracker items that are evidence on the owner's own settings
+MODE_LABEL = {"premarket": "Pre-market", "preclose": "Pre-close", "postclose": "Post-close", "manual": "Manual",
+              "weekly": "Recalibration", "learning": "Learning"}
+
+
+# ----------------------------------------------------------------------------- reading the export
+def _docs(state_dir, name) -> list:
+    return [v["doc"] for v in PF.load_collection(state_dir, name).values()]
+
+
+def _doc(state_dir, coll, did) -> dict:
+    return (PF.load_collection(state_dir, coll).get(did) or {}).get("doc") or {}
+
+
+def _pt(ts) -> dt.datetime | None:
+    try:
+        t = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        return t.astimezone(cal.PT) if t.tzinfo else t.replace(tzinfo=cal.PT)
+    except Exception:
+        return None
+
+
+def _hm_add(hm: str, minutes: int) -> str:
+    h, m = (int(x) for x in hm.split(":"))
+    t = h * 60 + m + minutes
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def _to12(hm: str) -> str:
+    h, m = (int(x) for x in hm.split(":"))
+    return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def _day(d) -> str:
+    d = cal._d(d)
+    return f"{d.strftime('%a')} {d.strftime('%b')} {d.day}"
+
+
+def _key(*parts) -> str:
+    return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:12]
+
+
+def _journal_kind(j) -> str:
+    i = str(j.get("id"))
+    return "weekly" if i.endswith("-weekly") else "checks" if re.search(r"-checks(-\d+)?$", i) else "daily"
+
+
+def _journal_hm(j) -> str | None:
+    t = _pt(j.get("started_at") or j.get("finished_at"))
+    if t:
+        return t.strftime("%H:%M")
+    m = re.match(r"^\d{4}-\d{2}-\d{2}-(\d{2})(\d{2})", str(j.get("id")))
+    return f"{m.group(1)}:{m.group(2)}" if m else None
+
+
+def resolved_of(doc: dict, issues: list) -> list:
+    """The fixes recorded on a run (the dashboard's resolvedOf): a list of {issue, fix}, or true for all of them."""
+    r = (doc or {}).get("issues_resolved")
+    if isinstance(r, list):
+        out = [x if isinstance(x, dict) else {"issue": x, "fix": doc.get("issues_resolved_note") or ""} for x in r]
+        return [x for x in out if x.get("issue")]
+    if r is True or isinstance(r, dict):
+        note = doc.get("issues_resolved_note") or (r.get("fix") or r.get("note") if isinstance(r, dict) else None) or "Fixed."
+        return [{"issue": t, "fix": str(note)} for t in issues or []]
+    return []
+
+
+# ----------------------------------------------------------------------------- which runs ran
+def _judge(p: dict, at: str, backup: str, hit, failed, now_hm: str) -> dict:
+    if hit:
+        return {"state": "ok", "text": f"ran {_to12(hit)}"}
+    if now_hm < at:
+        return {"state": "due", "text": f"due {_to12(at)}"}
+    if now_hm < _hm_add(backup, p["dur"]):
+        return {"state": "pending", "text": "not in yet; its backup check has time left"}
+    return {"state": "failed" if failed else "missed",
+            "text": ("it failed and its backup check did not recover it" if failed else
+                     f"it did not run, and its backup check ({_to12(backup)}) did not recover it")}
+
+
+def run_states(scans: list, journal: list, day: dt.date, now: dt.datetime) -> list:
+    """Each run due today, as the dashboard's runHealth judges it."""
+    out, now_hm = [], now.strftime("%H:%M")
+    if cal.is_trading_day(day):
+        half = cal.is_early_close(day)
+        for p in RUNS:
+            h = p.get("half") or {}
+            at = h.get("at", p["at"]) if half else p["at"]
+            frm = (h.get("from") if half else None) or p.get("from") or p["at"]
+            backup = h.get("backup", p["backup"]) if half else p["backup"]
+            hit = failed = None
+            if p.get("journal"):
+                js = [j for j in journal if j.get("date") == day.isoformat() and _journal_kind(j) == "daily"]
+                if js:
+                    hit = _journal_hm(js[0]) or at
+            else:
+                for sc in scans:
+                    t = _pt(sc.get("started_at"))
+                    if not t or t.date() != day or t.strftime("%H:%M") < frm or sc.get("mode") not in p["modes"]:
+                        continue
+                    hm = t.strftime("%H:%M")
+                    if sc.get("status") == "failed":
+                        failed = min(failed or "99:99", hm)
+                    else:
+                        hit = min(hit or "99:99", hm)
+            out.append({"key": p["key"], "label": p["label"], "at": at, **_judge(p, at, backup, hit, failed, now_hm)})
+    wd = day.weekday()
+    if wd in (5, 6):                                   # the weekend's recalibration (Saturday; its backup runs Sunday)
+        sat = day if wd == 5 else day - dt.timedelta(days=1)
+        js = [j for j in journal if _journal_kind(j) == "weekly" and j.get("date") in (sat.isoformat(), (sat + dt.timedelta(days=1)).isoformat())]
+        if js:
+            r = {"state": "ok", "text": f"ran {'Sat' if js[0].get('date') == sat.isoformat() else 'Sun'} {_to12(_journal_hm(js[0]) or WEEKLY['at'])}"}
+        elif wd == 5:
+            r = ({"state": "due", "text": "due 10:14 AM"} if now_hm < WEEKLY["at"] else
+                 {"state": "pending", "text": "not in yet; its backup check runs Sunday 10:23 AM"})
+        else:
+            r = _judge(WEEKLY, WEEKLY["at"], WEEKLY["backup"], None, None, now_hm)
+        out.append({"key": "weekly", "label": WEEKLY["label"], "at": WEEKLY["at"], **r})
+        if wd == 6:
+            hit = None
+            for sc in scans:
+                t = _pt(sc.get("started_at"))
+                if t and t.date() == day and t.strftime("%H:%M") >= WEEKEND["from"] and sc.get("mode") == "postclose" and sc.get("status") != "failed":
+                    hit = min(hit or "99:99", t.strftime("%H:%M"))
+            out.append({"key": "weekend", "label": WEEKEND["label"], "at": WEEKEND["at"],
+                        **_judge(WEEKEND, WEEKEND["at"], WEEKEND["backup"], hit, None, now_hm)})
+    return out
+
+
+# ----------------------------------------------------------------------------- problems inside the runs
+def run_problems(scans: list, journal: list, receipts: list) -> tuple[list, list]:
+    """(open, fixed): problems recorded on the exported runs and not marked fixed, and the fixes recorded."""
+    opn, fixed = [], []
+
+    def add(run, doc, issues, coll):
+        rs = resolved_of(doc, issues)
+        done = {r["issue"] for r in rs}
+        for t in issues or []:
+            if t not in done:
+                opn.append({"key": _key("problem", doc.get("id"), t), "run": run, "doc": f"{coll}/{doc.get('id')}", "text": str(t)})
+        for r in rs:
+            fixed.append({"key": _key("fixed", doc.get("id"), r["issue"]), "run": run, "doc": f"{coll}/{doc.get('id')}",
+                          "issue": str(r["issue"]), "fix": str(r.get("fix") or "")})
+    for sc in sorted(scans, key=lambda x: str(x.get("started_at"))):
+        t = _pt(sc.get("started_at"))
+        run = f"{MODE_LABEL.get(sc.get('mode'), 'Scan')} scan, {_day(t.date())} {_to12(t.strftime('%H:%M'))}" if t else "Scan"
+        issues = [str(x) for x in (sc.get("run_issues") or []) if str(x).strip()]
+        if sc.get("status") == "failed" and not issues:
+            issues = [f"The scan failed: {'; '.join(str(e) for e in (sc.get('errors') or [])[:2]) or 'no reason recorded'}."]
+        add(run, sc, issues, "scans")
+    names = {"daily": "Daily learning review", "weekly": "Weekly recalibration", "checks": "Promotion and wider-list check"}
+    for j in sorted(journal, key=lambda x: str(x.get("id"))):
+        run = f"{names[_journal_kind(j)]}, {_day(j.get('date'))}" if j.get("date") else names[_journal_kind(j)]
+        issues = [str(x) for x in (j.get("issues") or []) if str(x).strip()]
+        add(run, j, issues, "journal")
+        w = str(j.get("universe_warning") or "")
+        if "Tell Claude in the Swing Desk chat" in w and w not in issues:
+            add(run, j, [w], "journal")
+    for r in receipts:
+        if str(r.get("id", "")).startswith("attention-"):
+            continue
+        issues = [str(x) for x in (r.get("issues") or []) if str(x).strip()]
+        if issues:
+            add(f"Chat run {r.get('id')}", r, issues, "runs")
+    return opn, fixed
+
+
+# ----------------------------------------------------------------------------- what only the owner can answer
+def _last_valid_day(a: dict):
+    try:
+        d = cal._d(str(a.get("valid_for"))[:10])
+    except Exception:
+        return None
+    for _ in range(1, max(1, int(a.get("valid_days") or 1))):
+        d = cal.next_trading_day(d)
+    return d
+
+
+def _session_over(a: dict, now: dt.datetime) -> bool:
+    last = _last_valid_day(a)
+    if not last:
+        return False
+    today = now.date()
+    close = "10:00" if cal.is_early_close(today) else "13:00"
+    return last < today or (last == today and now.strftime("%H:%M") >= close)
+
+
+def order_questions(alerts: list, scans: list, now: dt.datetime) -> list:
+    """Orders whose result is not recorded, as the dashboard's orderResolutions asks about them: an order marked
+    placed whose session is over (unless its price clearly never reached the limit: that one is recorded as not
+    filled by the dashboard), and a setup never marked placed whose limit traded through, or that was a
+    buy-near-the-close setup, within ASK_SESSIONS sessions. Optional (swap-list) setups are never asked about."""
+    fcm = {}
+    for sc in sorted(scans, key=lambda x: str(x.get("started_at")), reverse=True):      # the newest check wins
+        for c in sc.get("fill_checks") or []:
+            aid = c.get("alert_id") or c.get("id")
+            if aid and aid not in fcm:
+                fcm[aid] = c
+    recent = cal.prev_trading_day(now.date(), ASK_SESSIONS)
+    out = []
+    for a in alerts:
+        if a.get("type") != "entry" or not _session_over(a, now):
+            continue
+        fc, tk, day = fcm.get(a.get("id")), a.get("ticker"), str(a.get("valid_for"))[:10]
+        grade = "top-up" if a.get("topup_note") else "A+"
+        if a.get("status") == "placed":
+            if fc and fc.get("filled") is False and not fc.get("touched"):
+                continue
+            kind = "likely" if fc and fc.get("filled") else "ask"
+            text = (fc or {}).get("text") or ("Its session is over and no price check has run yet: check your brokerage, "
+                                             "then press Mark done (filled) with the price, or Didn't fill.")
+            out.append({"key": _key("order", a.get("id")), "kind": kind, "ticker": tk, "day": day,
+                        "text": f"{tk} ({grade}) order for {_day(day)}, marked placed: {text}"})
+        elif a.get("status") in ("new", None) and not a.get("withdrawn"):
+            last = _last_valid_day(a)
+            if not last or last < recent or a.get("also_qualified") or (fc or {}).get("swap"):
+                continue
+            if fc and fc.get("filled"):
+                out.append({"key": _key("order", a.get("id")), "kind": "unmarked", "ticker": tk, "day": day,
+                            "text": f"{tk} ({grade}) setup for {_day(day)}, never marked placed: {fc.get('text') or 'its limit traded through.'}"})
+            elif a.get("entry_kind") == "close" or (fc or {}).get("at_close"):
+                out.append({"key": _key("order", a.get("id")), "kind": "unmarked_close", "ticker": tk, "day": day,
+                            "text": f"{tk} ({grade}) buy-near-the-close setup for {_day(day)}: nothing was recorded. "
+                                    + ((fc or {}).get("text") or "Did you buy it? Record it on the dashboard either way.")})
+    return sorted(out, key=lambda x: (x["day"], x["ticker"] or ""), reverse=True)
+
+
+def exits_waiting(alerts: list, now: dt.datetime) -> tuple[list, int]:
+    """Exit alerts not yet marked done or dismissed, newest per position, from the last EXIT_SESSIONS sessions; and the
+    number of stop changes waiting (listed on the dashboard)."""
+    since = cal.prev_trading_day(now.date(), EXIT_SESSIONS - 1).isoformat()
+    exits, stops = {}, set()
+    for a in sorted(alerts, key=lambda x: str(x.get("created_at"))):
+        if a.get("status") not in ("new", None) or str(a.get("created_at"))[:10] < since:
+            continue
+        if a.get("type") == "exit":
+            exits[a.get("trade_id") or a.get("ticker")] = a
+        elif a.get("type") == "adjust":
+            stops.add(a.get("trade_id") or a.get("ticker"))
+    out = []
+    for a in exits.values():
+        t = _pt(a.get("created_at"))
+        text = str(a.get("text") or "").strip()
+        out.append({"key": _key("exit", a.get("id")), "ticker": a.get("ticker"),
+                    "text": f"{a.get('ticker')}: {a.get('action') or 'exit'} ({a.get('urgency') or 'see the alert'}, "
+                            f"sent {_day(t.date()) + ' ' + _to12(t.strftime('%H:%M')) if t else 'recently'}). "
+                            f"{text[:260]}{'...' if len(text) > 260 else ''} When it is done, record the sale on the dashboard."})
+    return out, len(stops - set(exits))
+
+
+def owner_questions(account: dict, weakspots: dict, questions: dict) -> list:
+    """Questions only the owner can answer: days with more open than his settings allow (learning/account), evidence on
+    his own settings (the weak-spot tracker's settings items), and questions asked in the chat (learning/questions),
+    until each is answered there."""
+    answered = {k for k, v in ((questions or {}).get("items") or {}).items() if v.get("status") == "answered"}
+    out = []
+    s = (account or {}).get("summary") or {}
+    ov, mo = s.get("over_limit"), ((s.get("positions") or {}).get("max") or (account or {}).get("max_open"))
+    if ov and ov.get("day"):
+        k = f"over_limit:{ov['day']}"
+        if k not in answered:
+            out.append({"key": k, "kind": "question",
+                        "text": f"On {_day(ov['day'])} the account held {ov.get('positions')} positions and "
+                                f"{round(100 * float(ov.get('invested') or 0))}% of its value, against your limit of {mo}"
+                                + (f" ({ov.get('days_lately')} such days in the last {ov.get('window')} sessions)" if (ov.get('days_lately') or 0) > 1 else "")
+                                + ". Was money borrowed on margin, or is a trade in the log dated wrong? Tell me which: "
+                                  "I'll correct the log or note it, so the account's numbers are right."})
+    for k, it in ((weakspots or {}).get("items") or {}).items():
+        if k in SETTING_KEYS and it.get("status") not in ("closed", "fixed") and f"setting:{k}" not in answered:
+            out.append({"key": f"setting:{k}", "kind": "decision",
+                        "text": f"Evidence on your settings ({it.get('title')}): {it.get('measure')}. The setting is yours; "
+                                "say if you want it changed."})
+    have = {x["key"] for x in out}
+    for k, q in ((questions or {}).get("items") or {}).items():
+        if q.get("status") != "answered" and k not in have:
+            out.append({"key": k, "kind": "question", "asked": q.get("asked"),
+                        "text": str(q.get("text")) + (f" (asked {_day(q['asked'])})" if q.get("asked") else "")})
+    return out
+
+
+# ----------------------------------------------------------------------------- the day, for information
+def today_lines(account: dict, weakspots: dict, journal: list, alerts: list, since: str, now: dt.datetime) -> list:
+    out = []
+    s = (account or {}).get("summary") or {}
+    per = {p.get("key"): p for p in s.get("periods") or []}
+    if per:
+        def one(p, name):
+            r = float(p.get("return") or 0)
+            pct = f"{100 * r:+.2f}%" if abs(r) < 0.01 else f"{100 * r:+.1f}%"
+            tr = f", {p['won']} of {p['closed']} trades won" if p.get("closed") else ""
+            return f"{name} {pct} ({'+' if (p.get('pnl') or 0) >= 0 else '-'}${abs(float(p.get('pnl') or 0)):,.0f}{tr})"
+        parts = [one(per[k], n) for k, n in (("day", "today"), ("week", "this week")) if k in per]
+        if "total" in per:
+            parts.append(one(per["total"], f"since {_day(per['total'].get('from'))}"))
+        asof = per.get("day", {}).get("to")
+        out.append(f"Portfolio{' (at the ' + _day(asof) + ' close)' if asof else ''}: " + "; ".join(parts) + ".")
+    w = s.get("week_check") or {}
+    if w.get("line"):
+        out.append(w["line"])
+    ents = [a for a in alerts if a.get("type") == "entry" and str(a.get("created_at")) >= since]
+    if ents:
+        tops = sum(1 for a in ents if a.get("topup_note"))
+        out.append(f"Setups sent since {_to12(_pt(since).strftime('%H:%M')) if _pt(since) else since} "
+                   f"{'yesterday' if _pt(since) and _pt(since).date() < now.date() else 'today'}: "
+                   f"{len(ents) - tops} A+ and {tops} top-up{'s' if tops != 1 else ''} (each by email with its details).")
+    for j in journal:
+        if str(j.get("date")) != now.date().isoformat() and not (now.weekday() == 6 and _journal_kind(j) == "weekly"):
+            continue
+        pr = str(j.get("promotion") or "").strip()
+        if pr and not re.match(r"^(no|nothing|none)\b", pr, re.I):
+            out.append(f"Promotion check: {pr[:300]}")
+        ch = [str(c) for c in (j.get("changes") or []) if str(c).strip()]
+        if ch:
+            out.append(f"Changes ({'weekly recalibration' if _journal_kind(j) == 'weekly' else 'daily review'}): "
+                       + " ".join(ch[:3])[:500])
+    for k, it in ((weakspots or {}).get("items") or {}).items():
+        acts = [a for a in it.get("actions") or [] if str(a.get("at", ""))[:10] == now.date().isoformat()]
+        if acts:
+            out.append(f"Weak spot worked on today, {it.get('title')}: {str(acts[-1].get('text'))[:300]} "
+                       f"({acts[-1].get('status') or it.get('status')}, re-check {it.get('recheck')}).")
+    return out
+
+
+# ----------------------------------------------------------------------------- the digest
+def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) -> dict:
+    now = (now or cal.now_pt()).astimezone(cal.PT)
+    day = now.date()
+    slot = slot or ("morning" if now.strftime("%H:%M") < MORNING_BEFORE else "evening")
+    scans, journal = _docs(state_dir, "scans"), _docs(state_dir, "journal")
+    alerts, receipts = _docs(state_dir, "alerts"), _docs(state_dir, "runs")
+    account, weakspots = _doc(state_dir, "learning", "account"), _doc(state_dir, "learning", "weakspots")
+    questions = _doc(state_dir, "learning", "questions")
+    prev = sorted((r for r in receipts if str(r.get("id", "")).startswith("attention-") and r.get("at", "") < now.isoformat()),
+                  key=lambda r: str(r.get("at")))
+    prev = prev[-1] if prev else {}
+    seen = set(prev.get("keys") or [])
+    since = str(prev.get("at") or (now - dt.timedelta(hours=12)).isoformat())
+
+    runs = run_states(scans, journal, day, now)
+    opn, fixed = run_problems(scans, journal, receipts)
+    for r in runs:
+        if r["state"] in ("missed", "failed"):
+            opn.insert(0, {"key": _key("run", day, r["key"]), "run": r["label"], "doc": None,
+                           "text": f"{r['label']} (due {_to12(r['at'])}): {r['text']}."})
+    orders = order_questions(alerts, scans, now)
+    exits, stops = exits_waiting(alerts, now)
+    asks = owner_questions(account, weakspots, questions)
+    needs = ([{**o, "group": "orders"} for o in orders] + [{**e, "group": "exits"} for e in exits]
+             + [{**q, "group": "questions"} for q in asks])
+    fixed_new = [f for f in fixed if f["key"] not in seen]
+    for x in needs + opn:
+        x["new"] = x["key"] not in seen
+    today = today_lines(account, weakspots, journal, alerts, since, now)
+    post = slot == "evening" or any(x["new"] for x in needs + opn)
+    doc = {"id": f"attention-{day.isoformat()}-{slot}", "date": day.isoformat(), "slot": slot, "at": now.isoformat(timespec="seconds"),
+           "needs_you": needs, "stops_waiting": stops, "problems": opn, "fixed": fixed_new, "runs": runs, "today": today,
+           "post": post, "keys": sorted({x["key"] for x in needs + opn} | ({f["key"] for f in fixed} if post else set()))}
+    try:
+        from . import version as V
+        doc["engine"] = V.info().get("fingerprint")
+    except Exception:
+        pass
+    doc["summary_md"] = summary_md(doc)
+    return doc
+
+
+def summary_md(d: dict) -> str:
+    """The message for the owner, ready to post in the chat (plain words, mobile first)."""
+    day = _day(d["date"])
+    lines = [f"**Swing Desk, {day}, {d['slot']}**", ""]
+    needs, opn = d.get("needs_you") or [], d.get("problems") or []
+    tag = lambda x: "" if x.get("new") else " *(still open)*"
+    if needs:
+        lines.append(f"**Needs you ({len(needs)})**")
+        groups = (("orders", "Orders to record"), ("exits", "Exits waiting for you"), ("questions", "Questions only you can answer"))
+        n = 0
+        for g, title in groups:
+            items = [x for x in needs if x.get("group") == g]
+            if items:
+                lines.append(f"*{title}*")
+                for x in items:
+                    n += 1
+                    lines.append(f"{n}. {x['text']}{tag(x)}")
+        if d.get("stops_waiting"):
+            lines.append(f"Also {d['stops_waiting']} stop change{'s' if d['stops_waiting'] != 1 else ''} to apply (on the dashboard).")
+        lines.append("")
+    elif d.get("stops_waiting"):
+        lines += [f"**Needs you:** {d['stops_waiting']} stop change{'s' if d['stops_waiting'] != 1 else ''} to apply (on the dashboard).", ""]
+    else:
+        lines += ["**Nothing needs you" + (" today.**" if d["slot"] == "evening" else " this morning.**"), ""]
+    if opn:
+        lines.append(f"**Problems in the runs ({len(opn)}), Claude is fixing them**")
+        for x in opn:
+            lines.append(f"- {x['run']}: {x['text']}{tag(x)}")
+        lines.append("")
+    if d.get("fixed"):
+        lines.append("**Fixed**")
+        for f in d["fixed"]:
+            lines.append(f"- {f['run']}: {f['fix'] or f['issue']}")
+        lines.append("")
+    runs = d.get("runs") or []
+    done = [r for r in runs if r["state"] == "ok"]
+    if runs:
+        rest = [f"{r['label']} {r['text']}" for r in runs if r["state"] in ("due", "pending")]
+        lines.append(f"**Runs:** {len(done)} of {len(runs)} ran today"
+                     + (f" ({', '.join(r['label'].lower() + ' ' + r['text'] for r in done)})" if done else "")
+                     + (f"; {'; '.join(rest)}" if rest else "") + ".")
+    else:
+        lines.append("**Runs:** none due today (market closed).")
+    for t in d.get("today") or []:
+        lines.append(t)
+    return "\n".join(lines).strip()
+
+
+def write(doc: dict, out_dir) -> pathlib.Path:
+    out = pathlib.Path(out_dir)
+    p = out / "docs" / "runs" / f"{doc['id']}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(doc, default=str, indent=1))
+    w = out / "writes.json"
+    w.write_text(json.dumps([[{"op": "set", "collection": "runs", "doc_id": doc["id"], "file_path": str(p.resolve())}]]))
+    return w
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("digest", help="gather what needs the owner and write runs/attention-<date>-<slot>")
+    g.add_argument("--state", required=True)
+    g.add_argument("--out", required=True)
+    g.add_argument("--slot", choices=["morning", "evening"])
+    g.add_argument("--now", help="ISO time (tests)")
+    a = ap.parse_args(argv)
+    now = _pt(a.now) if a.now else None
+    doc = collect(a.state, now, a.slot)
+    w = write(doc, a.out)
+    print(doc["summary_md"])
+    print(f"\nDIGEST {doc['id']}: {len(doc['needs_you'])} need the owner, {len(doc['problems'])} open problems, "
+          f"post={str(doc['post']).lower()}")
+    print(f"WRITE: python3 -m engine.writes show {w}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,8 +1,9 @@
 {
- "fingerprint": "5741646f8984",
+ "fingerprint": "a7d0f58f488f",
  "files": [
   "engine/__init__.py",
   "engine/archive.py",
+  "engine/attention.py",
   "engine/backtest.py",
   "engine/backup.py",
   "engine/bigdoc.py",
@@ -44,6 +45,7 @@
  "published": [
   "engine/__init__.py.txt",
   "engine/archive.py.txt",
+  "engine/attention.py.txt",
   "engine/backtest.py.txt",
   "engine/backup.py.txt",
   "engine/bigdoc.py.txt",

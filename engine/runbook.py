@@ -124,6 +124,16 @@ nearing 45% of its size. A warning is a run problem.
   top-up pace, where the account has free slots and nothing to place (which is where the research step aims new
   strategies), and what a tested week looks like in each market condition ("week_ranges"). What these show is
   tracked like any weak spot (bad_week, idle_capital, orders_per_slot, topup_pace).
+- Everything that needs the owner goes to the Swing Desk chat (the owner, Dec 4, 2026, 8:40 AM: "if there's anything
+  that needs my attention or feedback for any given day, make sure to summarize and put the details here in this
+  chat. it doesn't make sense for me to check every scheduled task"). A digest run at 6:13 AM and 6:13 PM PT every
+  day gathers it (engine/attention.py) into runs/attention-<date>-<morning|evening>: runs that did not run and were
+  not recovered, problems in the runs not yet marked fixed, orders whose result is not recorded, exits waiting for
+  him, days with more open than his settings allow, evidence on his own settings, and the questions asked in the
+  chat (learning/questions) until he answers them. A check-in in the chat at 6:27 AM and 6:27 PM reads it, fixes the
+  problems that are Claude's (and marks them fixed on their run), and posts the rest: every evening, and in the
+  morning only when something new came up. An answer from the owner is recorded in learning/questions so the
+  question stops. The runs' own phone alerts stay as they are; the chat is where the details and the follow-ups are.
 - The portfolio is judged on its own results (the owner, Dec 3, 2026, 7:40 PM: "it shouldn't be based on how SPY
   is performing, but how the portfolio is doing every day and how it's performing each week, month, year and total
   in aggregate"). The early warning is the week: every daily review compares the last five sessions with tested

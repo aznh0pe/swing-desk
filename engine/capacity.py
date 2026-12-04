@@ -54,12 +54,14 @@ RULES = {
     "learning": ("lessons head, principles, the learning record (last 12 months monthly, 5 folded years, compressed: "
                  "bounded by the number of strategies, never by time), portfolio, storage, one calibration log a year, and the "
                  "weak-spot tracker (open ones plus the last 100 closed, 12 notes each), the account day by day (this year and "
-                 "last, older years one line each) and the review log (45 days day by day, older days counted into "
-                 "their year). What these documents trim is not lost: every week's copy of each, whole, is in the vault "
+                 "last, older years one line each), the review log (45 days day by day, older days counted into "
+                 "their year) and the owner's questions asked in the chat with his answers (learning/questions, kept). "
+                 "What these documents trim is not lost: every week's copy of each, whole, is in the vault "
                  "(engine/backup.py)"),
     "lessons": "older lessons, kept; to the vault after 3 years (tripwire: TIERING_BY)",
     "docs": "the Journal and Operations entries not yet archived (engine/docs.py)",
-    "runs": "3 days",
+    "runs": ("3 days: receipts of chat runs and the twice-daily attention digests (runs/attention-*, a view of what the "
+             "runs left; what it reports is kept by the runs themselves and posted in the Swing Desk chat)"),
     "strategy": ("parameters and backtest report, split under 150 KB (engine/bigdoc.py); both are rewritten every Saturday, and "
                  "the vault keeps each week's parameters (with that week's test evidence) and a digest of each week's "
                  "report, and the report whole once a month (engine/backup.py)"),
