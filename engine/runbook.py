@@ -129,8 +129,10 @@ nearing 45% of its size. A warning is a run problem.
   chat. it doesn't make sense for me to check every scheduled task"). A digest run at 6:13 PM PT every day gathers
   it (engine/attention.py) into runs/attention-<date>-<morning|evening>: runs that did not run and were
   not recovered, problems in the runs not yet marked fixed, orders whose result is not recorded, exits waiting for
-  him, days with more open than his settings allow, evidence on his own settings, and the questions asked in the
-  chat (learning/questions) until he answers them. A check-in in the chat at 6:27 PM reads it, fixes the problems
+  him, stop raises to make at his broker (each with its new stop), days with more open than his settings allow,
+  evidence on his own settings, and the questions asked in the chat (learning/questions) until he answers them;
+  notices that ask nothing yet ("Fri Dec 4 is the last day of its hold window") come under "Coming up", with
+  their date. A check-in in the chat at 6:27 PM reads it, fixes the problems
   that are Claude's (and marks them fixed on their run), posts the rest and stamps the digest posted_at; each
   check-in schedules the next evening's first (a check-in in the chat cannot repeat by itself), and a summary never
   posted makes the next digest alert the owner's phone. An answer from the owner is recorded in learning/questions
@@ -209,7 +211,8 @@ Nothing is kept only to be stored: every daily review starts from the whole hist
 
 - **A problem is fixed the same day**: find the cause, fix it with a test named after what went wrong, run the full
   suite, publish, commit (with the attribution trailer) and push, mark the run's document fixed with
-  "issues_resolved" as a list of {issue (its exact text), fix, at} and read it back, then record a lesson, a
+  "issues_resolved" as a list of {issue (its exact text), fix, short, at} and read it back ("short" is the one line
+  the owner's daily summary shows, under 20 plain words; the fix keeps the detail), then record a lesson, a
   Journal entry and a change entry here (engine.lessons add, engine.docs add --doc journal|ops), and check each
   save. The chat cannot send file writes to the database, so it hands these to a one-off run with the entries in
   its prompt; the run writes a receipt to runs/ and is deleted only after the receipt shows it finished.

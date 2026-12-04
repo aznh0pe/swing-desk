@@ -14,13 +14,15 @@ summary never posted says so (CHAT CHECK-IN MISSING), so the digest run alerts t
 
 What it gathers, the same things the dashboard's banners ask about (dashboard/index.html attentionBanner), plus what
 only the owner can answer:
-  needs_you   orders whose result is not recorded ("did it fill?"), exits waiting for him, days with more open than his
-              settings allow, settings evidence that is his call, and questions asked in the chat (learning/questions)
-              until he answers them;
+  needs_you   orders whose result is not recorded ("did it fill?"), exits waiting for him, stop raises to make at his
+              broker (each with its new stop), days with more open than his settings allow, settings evidence that is
+              his call, and questions asked in the chat (learning/questions) until he answers them;
+  coming      notices that ask nothing yet, with their date: "Fri Dec 4 (today) is the last day of its hold window";
   problems    a scheduled run that did not run (and was not recovered by its backup), and problems inside the runs
               that are not marked fixed yet (scans' run_issues, the journal's issues, the chat's own receipts), and
               messages written for the Swing Desk chat ("Tell Claude in the Swing Desk chat");
-  fixed       problems marked fixed (issues_resolved), so the owner sees what was done;
+  fixed       problems marked fixed (issues_resolved), once, one line per fix (its "short" text, else the fix's first
+              sentence), so the owner sees what was done;
   today       the portfolio's own results and the week check, the setups sent, promotions and changes, weak spots
               worked on.
 Every item has a stable key. An item that was in the previous digest is "still open", not new: an evening digest
@@ -196,7 +198,8 @@ def run_problems(scans: list, journal: list, receipts: list) -> tuple[list, list
                 opn.append({"key": _key("problem", doc.get("id"), t), "run": run, "doc": f"{coll}/{doc.get('id')}", "text": str(t)})
         for r in rs:
             fixed.append({"key": _key("fixed", doc.get("id"), r["issue"]), "run": run, "doc": f"{coll}/{doc.get('id')}",
-                          "issue": str(r["issue"]), "fix": str(r.get("fix") or "")})
+                          "issue": str(r["issue"]), "fix": str(r.get("fix") or ""), "short": str(r.get("short") or ""),
+                          "at": r.get("at")})
     for sc in sorted(scans, key=lambda x: str(x.get("started_at"))):
         t = _pt(sc.get("started_at"))
         run = f"{MODE_LABEL.get(sc.get('mode'), 'Scan')} scan, {_day(t.date())} {_to12(t.strftime('%H:%M'))}" if t else "Scan"
@@ -281,27 +284,86 @@ def order_questions(alerts: list, scans: list, now: dt.datetime) -> list:
     return sorted(out, key=lambda x: (x["day"], x["ticker"] or ""), reverse=True)
 
 
-def exits_waiting(alerts: list, now: dt.datetime) -> tuple[list, int]:
-    """Exit alerts not yet marked done or dismissed, newest per position, from the last EXIT_SESSIONS sessions; and the
-    number of stop changes waiting (listed on the dashboard)."""
-    since = cal.prev_trading_day(now.date(), EXIT_SESSIONS - 1).isoformat()
-    exits, stops = {}, set()
+def _cut(text, n: int) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+
+
+def _first_sentence(text, n: int = 220) -> str:
+    """The first sentence of a note, for the phone (the whole note stays on the run's document)."""
+    text = str(text or "").strip()
+    m = re.match(r"(.+?[.!?])(\s|$)", text)
+    return _cut(m.group(1) if m else text, n)
+
+
+def _sent(a) -> str:
+    t = _pt(a.get("created_at"))
+    return f"{_day(t.date())} {_to12(t.strftime('%H:%M'))}" if t else "recently"
+
+
+def _money(x) -> str:
+    try:
+        return f"${float(x):,.2f}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def exits_waiting(alerts: list, now: dt.datetime) -> tuple[list, list, list]:
+    """(exits, stops, coming), from alerts not yet marked done or dismissed in the last EXIT_SESSIONS sessions, newest
+    per position:
+      exits:  exit alerts, a sale for the owner to make and record;
+      stops:  stop raises (an adjust alert with a new stop), a stop order for the owner to change at the broker;
+      coming: notices that ask nothing yet, such as "the last day of the hold window is tomorrow" (TIME_STOP_NEXT,
+              shown until that day has passed: on Dec 4, 2026 the first digest called one "a stop change to apply").
+    A position with an exit waiting is not repeated under stops or coming."""
+    day = now.date()
+    since = cal.prev_trading_day(day, EXIT_SESSIONS - 1).isoformat()
+    exits, stops, notes = {}, {}, {}
     for a in sorted(alerts, key=lambda x: str(x.get("created_at"))):
         if a.get("status") not in ("new", None) or str(a.get("created_at"))[:10] < since:
             continue
+        if (_pt(a.get("created_at")) or now) > now:   # not sent yet at the digest's time (a digest made for an earlier --now)
+            continue
+        who = a.get("trade_id") or a.get("ticker")
         if a.get("type") == "exit":
-            exits[a.get("trade_id") or a.get("ticker")] = a
+            exits[who] = a
+        elif a.get("type") == "adjust" and (a.get("new_stop") is not None or a.get("code") == "RAISE_STOP"):
+            stops[who] = a
         elif a.get("type") == "adjust":
-            stops.add(a.get("trade_id") or a.get("ticker"))
+            notes[who] = a
     out = []
     for a in exits.values():
-        t = _pt(a.get("created_at"))
         text = str(a.get("text") or "").strip()
         out.append({"key": _key("exit", a.get("id")), "ticker": a.get("ticker"),
                     "text": f"{a.get('ticker')}: {a.get('action') or 'exit'} ({a.get('urgency') or 'see the alert'}, "
-                            f"sent {_day(t.date()) + ' ' + _to12(t.strftime('%H:%M')) if t else 'recently'}). "
-                            f"{text[:260]}{'...' if len(text) > 260 else ''} When it is done, record the sale on the dashboard."})
-    return out, len(stops - set(exits))
+                            f"sent {_sent(a)}). {_cut(text, 260)} When it is done, record the sale on the dashboard."})
+    st = []
+    for who, a in stops.items():
+        if who in exits:
+            continue
+        to = _money(a.get("new_stop"))
+        st.append({"key": _key("stop", a.get("id")), "ticker": a.get("ticker"),
+                   "text": f"{a.get('ticker')}: " + (f"raise the stop to {to}" if to else str(a.get("action") or "change the stop").lower())
+                           + f" (sent {_sent(a)}). {_cut(a.get('text'), 220)} Change the stop order at your broker, then mark "
+                             "the alert done on the dashboard."})
+    coming = []
+    for who, a in notes.items():
+        if who in exits or who in stops:
+            continue
+        made = _pt(a.get("created_at"))
+        if a.get("code") == "TIME_STOP_NEXT" and made:
+            last = cal.next_trading_day(made.date())
+            if last < day or (last == day and now.strftime("%H:%M") >= ("10:00" if cal.is_early_close(day) else "13:00")):
+                continue   # that day's close has passed: the pre-close scan's exit (or a fill) is what is left
+            when = (" (today)" if last == day else " (tomorrow)" if (last - day).days == 1
+                    else " (the next session)" if last == cal.next_trading_day(day) else "")
+            coming.append({"key": _key("coming", a.get("id")), "ticker": a.get("ticker"),
+                           "text": f"{a.get('ticker')}: {_day(last)}{when} is the last day of its hold window. If neither the "
+                                   "target nor the stop fills first, the pre-close scan will tell you to sell at the close."})
+        elif made and made.date() >= cal.prev_trading_day(day, 1):
+            coming.append({"key": _key("coming", a.get("id")), "ticker": a.get("ticker"),
+                           "text": f"{a.get('ticker')}: {str(a.get('action') or 'note').lower()} (sent {_sent(a)}). {_cut(a.get('text'), 220)}"})
+    return out, st, coming
 
 
 def owner_questions(account: dict, weakspots: dict, questions: dict) -> list:
@@ -399,17 +461,21 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
             opn.insert(0, {"key": _key("run", day, r["key"]), "run": r["label"], "doc": None,
                            "text": f"{r['label']} (due {_to12(r['at'])}): {r['text']}."})
     orders = order_questions(alerts, scans, now)
-    exits, stops = exits_waiting(alerts, now)
+    exits, stops, coming = exits_waiting(alerts, now)
     asks = owner_questions(account, weakspots, questions)
     needs = ([{**o, "group": "orders"} for o in orders] + [{**e, "group": "exits"} for e in exits]
-             + [{**q, "group": "questions"} for q in asks])
+             + [{**s, "group": "stops"} for s in stops] + [{**q, "group": "questions"} for q in asks])
     fixed_new = [f for f in fixed if f["key"] not in seen]
+    if not prev:   # no earlier summary to go by (the first one, Dec 4, 2026, listed fixes made days before): the last day only
+        cut = now - dt.timedelta(hours=24)
+        fixed_new = [f for f in fixed_new if _pt(f.get("at")) and _pt(f.get("at")) >= cut]
     for x in needs + opn:
         x["new"] = x["key"] not in seen
     today = today_lines(account, weakspots, journal, alerts, since, now)
     post = slot == "evening" or any(x["new"] for x in needs + opn)
     doc = {"id": f"attention-{day.isoformat()}-{slot}", "date": day.isoformat(), "slot": slot, "at": now.isoformat(timespec="seconds"),
-           "needs_you": needs, "stops_waiting": stops, "problems": opn, "fixed": fixed_new, "runs": runs, "today": today,
+           "needs_you": needs, "stops_waiting": len(stops), "coming": coming, "problems": opn, "fixed": fixed_new,
+           "runs": runs, "today": today,
            "post": post, "keys": sorted({x["key"] for x in needs + opn} | ({f["key"] for f in fixed} if post else set()))}
     # the chat posts each evening digest and stamps it posted_at. A check-in in the chat can only schedule the next one
     # (it cannot repeat by itself), so a broken chain shows here: yesterday's digest was meant to be posted and was not
@@ -438,7 +504,8 @@ def summary_md(d: dict) -> str:
     tag = lambda x: "" if x.get("new") else " *(still open)*"
     if needs:
         lines.append(f"**Needs you ({len(needs)})**")
-        groups = (("orders", "Orders to record"), ("exits", "Exits waiting for you"), ("questions", "Questions only you can answer"))
+        groups = (("orders", "Orders to record"), ("exits", "Exits waiting for you"), ("stops", "Stop changes to make"),
+                  ("questions", "Questions only you can answer"))
         n = 0
         for g, title in groups:
             items = [x for x in needs if x.get("group") == g]
@@ -447,22 +514,26 @@ def summary_md(d: dict) -> str:
                 for x in items:
                     n += 1
                     lines.append(f"{n}. {x['text']}{tag(x)}")
-        if d.get("stops_waiting"):
-            lines.append(f"Also {d['stops_waiting']} stop change{'s' if d['stops_waiting'] != 1 else ''} to apply (on the dashboard).")
         lines.append("")
-    elif d.get("stops_waiting"):
-        lines += [f"**Needs you:** {d['stops_waiting']} stop change{'s' if d['stops_waiting'] != 1 else ''} to apply (on the dashboard).", ""]
     else:
         lines += ["**Nothing needs you" + (" today.**" if d["slot"] == "evening" else " this morning.**"), ""]
+    if d.get("coming"):
+        lines.append("**Coming up**")
+        lines += [f"- {x['text']}" for x in d["coming"]]
+        lines.append("")
     if opn:
         lines.append(f"**Problems in the runs ({len(opn)}), Claude is fixing them**")
         for x in opn:
-            lines.append(f"- {x['run']}: {x['text']}{tag(x)}")
+            lines.append(f"- {x['run']}: {_cut(x['text'], 300)}{tag(x)}")
         lines.append("")
     if d.get("fixed"):
-        lines.append("**Fixed**")
+        # one line per fix: problems on one run fixed by the same change are one line (the full notes stay on the run)
+        rows: dict = {}
         for f in d["fixed"]:
-            lines.append(f"- {f['run']}: {f['fix'] or f['issue']}")
+            k = (f["run"], f.get("short") or _first_sentence(f.get("fix")) or _first_sentence(f.get("issue")))
+            rows[k] = rows.get(k, 0) + 1
+        lines.append("**Fixed**")
+        lines += [f"- {run}: {text}" + (f" ({n} problems)" if n > 1 else "") for (run, text), n in rows.items()]
         lines.append("")
     runs = d.get("runs") or []
     done = [r for r in runs if r["state"] == "ok"]
