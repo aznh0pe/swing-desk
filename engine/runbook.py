@@ -138,6 +138,11 @@ nearing 45% of its size. A warning is a run problem.
   posted makes the next digest alert the owner's phone. An answer from the owner is recorded in learning/questions
   so the question stops. The runs' own phone alerts stay as they are; the chat is where the details and the
   follow-ups are.
+- A late pre-close check runs at 12:47 PM PT on full trading days (Dec 4, 2026): on Thu Dec 3 the 12:25 PM scan sent no
+  buy-near-the-close setups and 25 A+ setups qualified only on the closing bar (close_drift late_aplus 25), so none
+  reached the owner. The check (engine.scan --mode preclose --late) sends only what is new since 12:25 PM: setups no
+  earlier run sent today and position alerts with no alert today, news-checked against the clock (stop at 12:53 PM),
+  in an email headed "Late check". On a half day it does nothing. The evening summary counts it from Mon Dec 7.
 - 23/5 trading is watched every day, and the timing of entries and exits is calibrated by evidence (the owner,
   Dec 4, 2026: "make sure you monitor this change ... monitor, track, and record how this performs because you need
   to make sure to learn if you need to calibrate any of the strategies based on timing of entries and exits to

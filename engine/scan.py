@@ -774,6 +774,14 @@ def headline(scan_doc: dict) -> str:
     if scan_doc.get("status") == "closed":
         return f"Market closed ({scan_doc.get('closed_reason') or 'holiday'})"
     c = scan_doc.get("counts") or {}
+    if scan_doc.get("late_check"):     # only what is new since the 12:25 PM scan
+        n_top = int(c.get("topups") or 0)
+        n_ap = max(0, int(c.get("aplus") or 0) - n_top)
+        n_sig = len(scan_doc.get("late_new_signals") or [])
+        bits = [x for x in (f"{n_ap} new A+ setup{'s' if n_ap != 1 else ''} to buy near the close" if n_ap else None,
+                            f"{n_top} new weekly top-up{'s' if n_top != 1 else ''}" if n_top else None,
+                            f"{n_sig} new position alert{'s' if n_sig != 1 else ''}" if n_sig else None) if x]
+        return "Late check: " + (", ".join(bits) if bits else "nothing new since the 12:25 PM scan")
     bits = []
     n_top = int(c.get("topups") or 0)
     n_ap = max(0, int(c.get("aplus") or 0) - n_top)
@@ -861,7 +869,7 @@ def run_done_doc(scan_doc: dict, token: str, at: str) -> dict:
 
 
 def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_path: str | None = None,
-        now=None, run_token: str | None = None) -> dict:
+        now=None, run_token: str | None = None, late: bool = False) -> dict:
     now = now or cal.now_pt()
     out = pathlib.Path(out_dir)
     (out / "docs").mkdir(parents=True, exist_ok=True)
@@ -873,6 +881,10 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
         return closed_run(requested, now, out, run_token)
     _, close_pt = cal.session_times_pt(now.date())
     close_label = close_pt.strftime("%I:%M %p").lstrip("0") + " PT"
+    if late and cal.market_phase(now) != "open":
+        # the late check belongs to the last minutes of a session; on a half day the market closed at 10:00 AM PT
+        # and the 2:05 PM post-close scan takes over: record that it had nothing to do and send nothing else
+        return late_skip(now, out, close_label)
     if mode == "preclose" and cal.market_phase(now) == "postclose":
         # e.g. the 12:25 PM run on a half day (close 10:00 AM PT): the session is over, so selling
         # "before the close" is impossible; run as a post-close scan instead
@@ -1111,6 +1123,16 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
     # news a check found on a position still held stays in every later scan until a news check looks at that stock
     # again (Nov 13: the 7:01 AM and 2:07 PM scans, which news-checked nothing or only new setups, left it out)
     from .postprocess import carried_position_news  # late import: postprocess imports this module
+    if late and mode == "preclose":
+        # Dec 4, 2026: the late pre-close check (12:47 PM PT). On Thu Dec 3, 25 A+ buy-near-the-close setups qualified
+        # only on the closing bar, after the 12:25 PM scan, and none could be sent. This run sends what qualified since:
+        # setups an earlier run today already sent are marked sent_earlier, and a position's alert counts as new only
+        # if no alert with its code exists today (alerts are never overwritten).
+        scan_doc["late_check"] = True
+        have = state.get("alerts") or {}
+        scan_doc["late_new_signals"] = [f"{p.get('ticker')}:{sg['code']}" for p in positions for sg in p.get("signals", [])
+                                        if sg["code"] in (EXIT_CODES | FILL_CODES | RAISE_CODES | CHECK_CODES)
+                                        and f"x_{p.get('asof')}_{p.get('trade_id')}_{sg['code']}" not in have]
     # the news check's plan (written before the scan document is saved, so the document carries it)
     scan_doc["news_names"] = news_names(universe, [p.get("ticker") for p in positions]
                                         + [c.get("ticker") for c in pm_checks if c.get("placed") or c.get("verdict") != "keep"
@@ -1145,6 +1167,24 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
     return {"scan_id": scan_id, "mode": mode, "entries": len(entries), "exits": scan_doc["counts"]["exit_alerts"],
             "writes": len(writes), "chunks": len(chunks), "status": scan_doc["status"],
             "data_status": health["status"], "errors": errors[:5], "headline": email_headline(scan_doc)}
+
+
+def late_skip(now, out: pathlib.Path, close_label: str) -> dict:
+    """The late pre-close check outside a session (a half day's early close): a closed scan document saying so, and
+    one line for the email."""
+    line = f"Late check: the market already closed at {close_label} today, nothing to check (the post-close scan follows)"
+    scan_id = now.strftime("%Y%m%d-%H%M") + "-preclose"
+    scan_doc = {"id": scan_id, "mode": "preclose", "late_check": True, "started_at": now.isoformat(timespec="seconds"),
+                "status": "closed", "closed_reason": f"half day: closed at {close_label}", "counts": {"aplus": 0, "exit_alerts": 0},
+                "positions": [], "notes": [line], "digest": line, "engine": engine_version.info()}
+    writes = []
+    _write(out, writes, "set", "scans", scan_id, scan_doc)
+    (out / "digest.md").write_text(line + "\n")
+    (out / "headline.txt").write_text(line)
+    (out / "scan.json").write_text(json.dumps({"scan": scan_doc, "entries": [], "ctx": {}}, indent=1, default=str))
+    (out / "writes.json").write_text(json.dumps([writes], indent=1))
+    return {"scan_id": scan_id, "mode": "preclose", "entries": 0, "exits": 0, "writes": len(writes), "chunks": 1,
+            "status": "closed", "headline": line}
 
 
 def closed_run(mode: str, now, out: pathlib.Path, run_token: str | None = None) -> dict:
@@ -1577,6 +1617,8 @@ def make_digest(scan, entries, positions, near, pm_checks, week_aplus, P, now, f
     """The email. Sections in the order you act on them: exits and fills first, then stop moves, then this
     morning's order checks, withdrawn setups, every open position with its full status, and finally each new
     setup with everything needed to place and manage it."""
+    if scan.get("late_check"):
+        return late_digest(scan, entries, positions, week_aplus, P, now, full_extra)
     m = scan["market"]
     f = scan["funds"]
     mode_label = {"premarket": "PRE-MARKET CHECK", "preclose": "PRE-CLOSE SCAN", "postclose": "POST-CLOSE SCAN"}.get(scan["mode"], scan["mode"].upper() + " SCAN")
@@ -1814,6 +1856,36 @@ def make_digest(scan, entries, positions, near, pm_checks, week_aplus, P, now, f
     return mark_caution("\n".join(lines))
 
 
+LATE_NOTE = ("Only what is new since the 12:25 PM pre-close scan. Its setups and exits still stand: act on them as that email "
+             "says.")
+
+
+def late_digest(scan, entries, positions, week_aplus, P, now, full_extra: int | None = None) -> str:
+    """The late pre-close check's email: the same sections, holding only what is new since the 12:25 PM scan (setups
+    not sent earlier today, position alerts not sent earlier today), or one line saying nothing is."""
+    new = [e for e in entries if not e.get("sent_earlier")]
+    keep = set(scan.get("late_new_signals") or [])
+    pos = [{**p, "signals": [sg for sg in p.get("signals", []) if f"{p.get('ticker')}:{sg['code']}" in keep]}
+           for p in positions]
+    pos = [p for p in pos if p["signals"]]
+    text = make_digest({**scan, "late_check": False}, new, pos, [], [], week_aplus, P, now, full_extra)
+    text = text.replace("| PRE-CLOSE SCAN |", "| LATE PRE-CLOSE CHECK |", 1)
+    text = text.replace("=== NEW SETUPS FOR", "=== NEW SINCE THE 12:25 PM SCAN: SETUPS FOR", 1)
+    lines = text.split("\n")
+    at = next((i for i, x in enumerate(lines) if x.startswith("Capital ")), 1) + 1
+    lines.insert(at, LATE_NOTE)
+    if not new and not pos:
+        wk = next((i for i, x in enumerate(lines) if x.startswith("This week so far")), len(lines))
+        lines[wk:wk] = ["Nothing new since the 12:25 PM pre-close scan: no buy-near-the-close setup qualified that was not "
+                        "already sent, and no position needs anything new.", ""]
+    sent = len(entries) - len(new)
+    if sent:
+        wk = next((i for i, x in enumerate(lines) if x.startswith("This week so far")), len(lines))
+        lines[wk:wk] = [f"{sent} setup{'s' if sent != 1 else ''} from the 12:25 PM email still qualif"
+                        f"{'y' if sent != 1 else 'ies'}: place {'them' if sent != 1 else 'it'} as that email says.", ""]
+    return "\n".join(lines)
+
+
 def position_size(entry, shares, capital) -> dict:
     """What a position cost and its share of the portfolio (cost over capital, the same measure an alert's size uses).
     Owner, Nov 22, 2026: every alert and every position shows its size as a % of the portfolio."""
@@ -1979,6 +2051,12 @@ def news_plan(scan_doc: dict, entries: list[dict], n: int = 10) -> dict:
         items.append({"ticker": tk, "name": nm, "kind": kind, "why": why, "deep": deep,
                       "queries": news_queries(nm, tk, day, deep)})
 
+    if scan_doc.get("late_check"):     # 20 minutes after the full check: only the setups that are new since
+        entries = [e for e in entries if not e.get("sent_earlier")]
+        feat = {e["ticker"] for e in entries if not e.get("also_qualified")}
+        for tk in news_order(entries, n):
+            add(tk, "setup", "new since the 12:25 PM scan" + ("" if tk in feat else ", next in line"))
+        return {"session_day": str(day), "items": items, "etfs": etfs, "how": (NEWS_HOW), "late_check": True}
     pos = list(scan_doc.get("positions") or [])
     for p in sorted(pos, key=lambda p: -abs(_pm_gap(p) or 0)):
         g = _pm_gap(p)
@@ -2121,9 +2199,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--params", default=None)
     ap.add_argument("--run-token", default=None, help="dashboard progress token (rt_...) from a Scan now press")
+    ap.add_argument("--late", action="store_true", help="the late pre-close check (12:47 PM PT): only what is new since 12:25")
     a = ap.parse_args()
     try:
-        res = run(a.mode, a.data, a.state, a.out, a.params, run_token=a.run_token)
+        res = run(a.mode, a.data, a.state, a.out, a.params, run_token=a.run_token, late=a.late)
     except Exception as e:
         res = {"status": "failed", "error": repr(e), "trace": traceback.format_exc()[-2000:]}
         pathlib.Path(a.out).mkdir(parents=True, exist_ok=True)

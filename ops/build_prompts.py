@@ -147,6 +147,17 @@ PRECLOSE_GUARD = (
     "done (by its backup check or a catch-up from the dashboard): end with exactly one line, \"No action needed: today's "
     "pre-close scan already ran at <its start time, e.g. 12:31 PM PT>.\", and nothing else. Otherwise carry on with step 1.\n")
 
+# the late pre-close check (Dec 4, 2026): 20 minutes after the full pre-close scan, for buy-near-the-close setups that
+# qualify only late in the session (Thu Dec 3: 25 A+ setups qualified only on the closing bar). It must not stop
+# because the 12:25 PM scan ran, only if a late check already ran today.
+LATE_GUARD = (
+    '0. Already done? Load ArtifactData with ToolSearch if needed, then ArtifactData action "query" on url {ARTIFACT}, '
+    'collection "scans", query {"order_by": {"field": "started_at", "direction": "desc"}, "limit": 4}, out_dir "/tmp/g" '
+    "(the documents are large, so keep them on disk). If one of them has late_check true and a started_at today (Pacific) "
+    "at or after 12:40 PM, this run is a repeat: end with exactly one line, \"No action needed: today's late pre-close check "
+    "already ran at <its start time>.\", and nothing else. Otherwise carry on with step 1. Time matters in this run: the "
+    "email has to reach me before the 1:00 PM PT close, so keep every step short.\n")
+
 MODES = {
     "premarket": {
         "MODE": "premarket", "MODE_LABEL": "pre-market check (before the 6:30 AM PT open)",
@@ -157,6 +168,14 @@ MODES = {
         "FRESHNESS_RULE": "intraday_asof should be within the last 45 minutes. If it is older, re-clone the data branch once after 5 minutes, then continue with what you have and mention the data time in the digest.",
         "NEWS_STEP": "If $W/out/scan.json lists entries (buy-at-close setups), run the news check. " + NEWS_ENTRIES,
         "PROGRESS_BLOCK": "", "SCAN_ARGS": "", "START_GUARD": PRECLOSE_GUARD},
+    "preclose_late": {
+        "MODE": "preclose", "MODE_LABEL": ("late pre-close check (13 minutes before the 1:00 PM PT close: only the buy-near-the-close "
+                                           "setups and position alerts that are new since the 12:25 PM pre-close scan)"),
+        "FRESHNESS_RULE": "intraday_asof should be within the last 15 minutes. If it is older, re-clone the data branch once, without waiting, and continue with what you have.",
+        "NEWS_STEP": ("If $W/out/scan.json lists entries, run the news check on what $W/out/news_plan.json lists (only the setups that are "
+                      "new since the 12:25 PM scan), but the email must reach me before the close: at 12:53 PM PT stop checking, give "
+                      "every ticker not checked yet TICKER=unverified:no time left before the close, and carry on. " + NEWS_ENTRIES),
+        "PROGRESS_BLOCK": "", "SCAN_ARGS": " --late", "START_GUARD": LATE_GUARD},
     # one-off runs on half days (close 10:00 AM PT), when the regular 12:25 PM run would come after the close
     "preclose_halfday": {
         "MODE": "preclose", "MODE_LABEL": "pre-close exit scan for today's half day (40 minutes before the 10:00 AM PT early close)",

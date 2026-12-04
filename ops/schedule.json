@@ -3,6 +3,7 @@
  "tasks": {
   "premarket":  {"id": "trig_01BC6UyGsrA3mesQsU6pFbRP", "when": "weekdays 5:17 AM", "prompt": "ops/generated/premarket.md", "notify": "email + push"},
   "preclose":   {"id": "trig_015vu682N2v147NyT2kAdSLJ", "when": "weekdays 12:25 PM", "prompt": "ops/generated/preclose.md", "notify": "email + push"},
+  "preclose_late": {"id": "trig_01Jn4J2BQ1M2BHgeEhK8skyc", "when": "weekdays 12:47 PM (from Mon Dec 7 2026; nothing on half days)", "prompt": "ops/generated/preclose_late.md", "notify": "email + push"},
   "postclose":  {"id": "trig_01VJiBMjH2dJJnBrAaTr9BcX", "when": "weekdays 2:05 PM", "prompt": "ops/generated/postclose.md", "notify": "email + push"},
   "learning":   {"id": "trig_01V9Hsf7VTMtsod6AoHQnyiP", "when": "weekdays 3:12 PM", "prompt": "ops/generated/learning.md", "notify": "none"},
   "weekly":     {"id": "trig_01QZiuM65EDHm187zYcSY7Kk", "when": "Saturday 10:14 AM", "prompt": "ops/generated/weekly.md", "notify": "none"},

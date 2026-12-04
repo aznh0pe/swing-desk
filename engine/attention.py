@@ -46,6 +46,9 @@ RUNS = [
     {"key": "premarket", "label": "Pre-market check", "at": "05:17", "from": "05:05", "backup": "05:47", "dur": 20, "modes": ["premarket"]},
     {"key": "preclose", "label": "Pre-close exit scan", "at": "12:25", "from": "12:20", "backup": "12:38", "dur": 20,
      "modes": ["preclose", "postclose"], "half": {"at": "09:20", "from": "09:15", "backup": "09:33"}},
+    # Dec 4, 2026: buy-near-the-close setups that qualify after the 12:25 PM scan; no backup (the close would come first)
+    {"key": "preclose_late", "label": "Late pre-close check", "at": "12:47", "from": "12:40", "backup": "12:47", "dur": 13,
+     "modes": ["preclose"], "late": True, "full_days_only": True, "no_backup": True, "since": "2026-12-07"},
     {"key": "postclose", "label": "Post-close setup scan", "at": "14:05", "from": "13:55", "backup": "14:53", "dur": 45,
      "modes": ["postclose"], "half": {"from": "10:55"}},
     {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "16:23", "dur": 50, "journal": True},
@@ -131,6 +134,8 @@ def _judge(p: dict, at: str, backup: str, hit, failed, now_hm: str) -> dict:
         return {"state": "due", "text": f"due {_to12(at)}"}
     if now_hm < _hm_add(backup, p["dur"]):
         return {"state": "pending", "text": "not in yet; its backup check has time left"}
+    if p.get("no_backup"):
+        return {"state": "failed" if failed else "missed", "text": "it failed" if failed else "it did not run"}
     return {"state": "failed" if failed else "missed",
             "text": ("it failed and its backup check did not recover it" if failed else
                      f"it did not run, and its backup check ({_to12(backup)}) did not recover it")}
@@ -142,6 +147,8 @@ def run_states(scans: list, journal: list, day: dt.date, now: dt.datetime) -> li
     if cal.is_trading_day(day):
         half = cal.is_early_close(day)
         for p in RUNS:
+            if (half and p.get("full_days_only")) or day.isoformat() < p.get("since", ""):
+                continue
             h = p.get("half") or {}
             at = h.get("at", p["at"]) if half else p["at"]
             frm = (h.get("from") if half else None) or p.get("from") or p["at"]
@@ -155,6 +162,8 @@ def run_states(scans: list, journal: list, day: dt.date, now: dt.datetime) -> li
                 for sc in scans:
                     t = _pt(sc.get("started_at"))
                     if not t or t.date() != day or t.strftime("%H:%M") < frm or sc.get("mode") not in p["modes"]:
+                        continue
+                    if bool(p.get("late")) != bool(sc.get("late_check")):   # the late check is its own run
                         continue
                     hm = t.strftime("%H:%M")
                     if sc.get("status") == "failed":
