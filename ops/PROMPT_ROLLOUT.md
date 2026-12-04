@@ -93,3 +93,11 @@ the chat with the exact text of ops/generated. The engine must be published firs
 written by the engine, so the new backup check must never meet a review that ran on the older engine.
 - [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (12:08 PM)
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (12:22 PM)
+
+## Dec 3, 2026 (8:47 PM): the portfolio judged on its own results; a bad week is the early warning
+The owner (7:40 PM): judge the portfolio on its own results, day, week, month, year and total, not on SPY; a bad
+week is the early insight; never cap A+ setups. Only the daily review's prompt changed (step 6g: bad_week replaces
+behind_market and is studied strategy by strategy, never by sending fewer A+ setups; step 8 and the final message:
+the "Performance:" and "Week check:" lines instead of "the account against SPY").
+- [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (8:47 PM PT, ops/generated/learning.md; model unchanged)
+- [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (8:48 PM PT, ops/generated/backup_learning.md; model unchanged)
