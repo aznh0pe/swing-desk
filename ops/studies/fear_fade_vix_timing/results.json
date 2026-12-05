@@ -1,0 +1,374 @@
+{
+ "Leader as Fear Fades|as_tested": {
+  "2008-2021": {
+   "trades": 6521,
+   "win_rate": 0.779,
+   "avg_ret": 0.00357,
+   "profit_factor": 1.316,
+   "signal_days": 192,
+   "days_won": 0.6927
+  },
+  "2022-now": {
+   "trades": 3013,
+   "win_rate": 0.7713,
+   "avg_ret": 0.00756,
+   "profit_factor": 1.671,
+   "signal_days": 59,
+   "days_won": 0.7797
+  }
+ },
+ "Leader as Fear Fades|prior_close": {
+  "2008-2021": {
+   "trades": 6913,
+   "win_rate": 0.7615,
+   "avg_ret": 0.0042,
+   "profit_factor": 1.384,
+   "signal_days": 190,
+   "days_won": 0.6684
+  },
+  "2022-now": {
+   "trades": 3068,
+   "win_rate": 0.7666,
+   "avg_ret": 0.00871,
+   "profit_factor": 1.775,
+   "signal_days": 59,
+   "days_won": 0.8136
+  }
+ },
+ "Leader as Fear Fades|open": {
+  "2008-2021": {
+   "trades": 4687,
+   "win_rate": 0.7638,
+   "avg_ret": 0.00325,
+   "profit_factor": 1.272,
+   "signal_days": 130,
+   "days_won": 0.7077
+  },
+  "2022-now": {
+   "trades": 2342,
+   "win_rate": 0.7626,
+   "avg_ret": 0.00751,
+   "profit_factor": 1.625,
+   "signal_days": 45,
+   "days_won": 0.7556
+  }
+ },
+ "Leader as Fear Fades|held_all_day": {
+  "2008-2021": {
+   "trades": 2322,
+   "win_rate": 0.7593,
+   "avg_ret": 0.00202,
+   "profit_factor": 1.16,
+   "signal_days": 69,
+   "days_won": 0.7101
+  },
+  "2022-now": {
+   "trades": 1381,
+   "win_rate": 0.7712,
+   "avg_ret": 0.00806,
+   "profit_factor": 1.644,
+   "signal_days": 27,
+   "days_won": 0.8148
+  }
+ },
+ "Leader as Fear Fades|touched": {
+  "2008-2021": {
+   "trades": 10333,
+   "win_rate": 0.7652,
+   "avg_ret": 0.00334,
+   "profit_factor": 1.283,
+   "signal_days": 285,
+   "days_won": 0.6877
+  },
+  "2022-now": {
+   "trades": 4047,
+   "win_rate": 0.7561,
+   "avg_ret": 0.00596,
+   "profit_factor": 1.456,
+   "signal_days": 78,
+   "days_won": 0.7436
+  }
+ },
+ "Leader as Fear Fades|late_only": {
+  "2008-2021": {
+   "trades": 4199,
+   "win_rate": 0.7899,
+   "avg_ret": 0.00443,
+   "profit_factor": 1.418,
+   "signal_days": 123,
+   "days_won": 0.6829
+  },
+  "2022-now": {
+   "trades": 1632,
+   "win_rate": 0.7714,
+   "avg_ret": 0.00713,
+   "profit_factor": 1.7,
+   "signal_days": 32,
+   "days_won": 0.75
+  }
+ },
+ "Leader as Fear Fades|missed_by_close": {
+  "2008-2021": {
+   "trades": 3812,
+   "win_rate": 0.7416,
+   "avg_ret": 0.00295,
+   "profit_factor": 1.232,
+   "signal_days": 93,
+   "days_won": 0.6774
+  },
+  "2022-now": {
+   "trades": 1034,
+   "win_rate": 0.7118,
+   "avg_ret": 0.00129,
+   "profit_factor": 1.07,
+   "signal_days": 19,
+   "days_won": 0.6316
+  }
+ },
+ "Leader as Fear Fades|live_scan_sigma=0.015": {
+  "2008-2021": {
+   "trades": 6398,
+   "win_rate": 0.7786,
+   "win_rate_p10_p90": [
+    0.7728,
+    0.7842
+   ],
+   "profit_factor": 1.326
+  },
+  "2022-now": {
+   "trades": 3033,
+   "win_rate": 0.7731,
+   "win_rate_p10_p90": [
+    0.7693,
+    0.7765
+   ],
+   "profit_factor": 1.709
+  }
+ },
+ "Leader as Fear Fades|live_scan_sigma=0.025": {
+  "2008-2021": {
+   "trades": 6318,
+   "win_rate": 0.7768,
+   "win_rate_p10_p90": [
+    0.7721,
+    0.782
+   ],
+   "profit_factor": 1.319
+  },
+  "2022-now": {
+   "trades": 2977,
+   "win_rate": 0.7763,
+   "win_rate_p10_p90": [
+    0.7694,
+    0.7832
+   ],
+   "profit_factor": 1.725
+  }
+ },
+ "Leader as Fear Fades|live_scan_sigma=0.04": {
+  "2008-2021": {
+   "trades": 6312,
+   "win_rate": 0.7786,
+   "win_rate_p10_p90": [
+    0.772,
+    0.7858
+   ],
+   "profit_factor": 1.351
+  },
+  "2022-now": {
+   "trades": 2904,
+   "win_rate": 0.7724,
+   "win_rate_p10_p90": [
+    0.7617,
+    0.7807
+   ],
+   "profit_factor": 1.671
+  }
+ },
+ "ETF Uptrend as Fear Fades|as_tested": {
+  "2008-2021": {
+   "trades": 2379,
+   "win_rate": 0.8222,
+   "avg_ret": 0.00594,
+   "profit_factor": 1.924,
+   "signal_days": 176,
+   "days_won": 0.733
+  },
+  "2022-now": {
+   "trades": 1117,
+   "win_rate": 0.8344,
+   "avg_ret": 0.00529,
+   "profit_factor": 1.697,
+   "signal_days": 56,
+   "days_won": 0.7857
+  }
+ },
+ "ETF Uptrend as Fear Fades|prior_close": {
+  "2008-2021": {
+   "trades": 2337,
+   "win_rate": 0.7903,
+   "avg_ret": 0.00413,
+   "profit_factor": 1.514,
+   "signal_days": 175,
+   "days_won": 0.6743
+  },
+  "2022-now": {
+   "trades": 1178,
+   "win_rate": 0.8048,
+   "avg_ret": 0.00476,
+   "profit_factor": 1.551,
+   "signal_days": 56,
+   "days_won": 0.75
+  }
+ },
+ "ETF Uptrend as Fear Fades|open": {
+  "2008-2021": {
+   "trades": 1509,
+   "win_rate": 0.8045,
+   "avg_ret": 0.00605,
+   "profit_factor": 1.946,
+   "signal_days": 113,
+   "days_won": 0.7434
+  },
+  "2022-now": {
+   "trades": 848,
+   "win_rate": 0.8184,
+   "avg_ret": 0.00453,
+   "profit_factor": 1.542,
+   "signal_days": 40,
+   "days_won": 0.775
+  }
+ },
+ "ETF Uptrend as Fear Fades|held_all_day": {
+  "2008-2021": {
+   "trades": 861,
+   "win_rate": 0.8049,
+   "avg_ret": 0.0065,
+   "profit_factor": 1.992,
+   "signal_days": 62,
+   "days_won": 0.7581
+  },
+  "2022-now": {
+   "trades": 554,
+   "win_rate": 0.8032,
+   "avg_ret": 0.00333,
+   "profit_factor": 1.338,
+   "signal_days": 25,
+   "days_won": 0.72
+  }
+ },
+ "ETF Uptrend as Fear Fades|touched": {
+  "2008-2021": {
+   "trades": 3334,
+   "win_rate": 0.8158,
+   "avg_ret": 0.00514,
+   "profit_factor": 1.724,
+   "signal_days": 250,
+   "days_won": 0.7
+  },
+  "2022-now": {
+   "trades": 1409,
+   "win_rate": 0.8112,
+   "avg_ret": 0.00361,
+   "profit_factor": 1.412,
+   "signal_days": 71,
+   "days_won": 0.7606
+  }
+ },
+ "ETF Uptrend as Fear Fades|late_only": {
+  "2008-2021": {
+   "trades": 1518,
+   "win_rate": 0.832,
+   "avg_ret": 0.00562,
+   "profit_factor": 1.884,
+   "signal_days": 114,
+   "days_won": 0.7193
+  },
+  "2022-now": {
+   "trades": 563,
+   "win_rate": 0.865,
+   "avg_ret": 0.00722,
+   "profit_factor": 2.35,
+   "signal_days": 31,
+   "days_won": 0.8387
+  }
+ },
+ "ETF Uptrend as Fear Fades|missed_by_close": {
+  "2008-2021": {
+   "trades": 955,
+   "win_rate": 0.8,
+   "avg_ret": 0.00315,
+   "profit_factor": 1.36,
+   "signal_days": 74,
+   "days_won": 0.6216
+  },
+  "2022-now": {
+   "trades": 292,
+   "win_rate": 0.7226,
+   "avg_ret": -0.0028,
+   "profit_factor": 0.79,
+   "signal_days": 15,
+   "days_won": 0.6667
+  }
+ },
+ "ETF Uptrend as Fear Fades|live_scan_sigma=0.015": {
+  "2008-2021": {
+   "trades": 2305,
+   "win_rate": 0.8249,
+   "win_rate_p10_p90": [
+    0.8196,
+    0.8301
+   ],
+   "profit_factor": 2.002
+  },
+  "2022-now": {
+   "trades": 1134,
+   "win_rate": 0.8309,
+   "win_rate_p10_p90": [
+    0.8221,
+    0.8394
+   ],
+   "profit_factor": 1.689
+  }
+ },
+ "ETF Uptrend as Fear Fades|live_scan_sigma=0.025": {
+  "2008-2021": {
+   "trades": 2265,
+   "win_rate": 0.8234,
+   "win_rate_p10_p90": [
+    0.8157,
+    0.8328
+   ],
+   "profit_factor": 1.985
+  },
+  "2022-now": {
+   "trades": 1112,
+   "win_rate": 0.8303,
+   "win_rate_p10_p90": [
+    0.8221,
+    0.84
+   ],
+   "profit_factor": 1.673
+  }
+ },
+ "ETF Uptrend as Fear Fades|live_scan_sigma=0.04": {
+  "2008-2021": {
+   "trades": 2216,
+   "win_rate": 0.8225,
+   "win_rate_p10_p90": [
+    0.8157,
+    0.8303
+   ],
+   "profit_factor": 1.98
+  },
+  "2022-now": {
+   "trades": 1100,
+   "win_rate": 0.8269,
+   "win_rate_p10_p90": [
+    0.816,
+    0.84
+   ],
+   "profit_factor": 1.638
+  }
+ }
+}
