@@ -72,6 +72,65 @@ def load(data_dir, months: int = LOAD_MONTHS) -> pd.DataFrame:
     return df
 
 
+BASIS_SNAP = 0.002      # a 5-day median close ratio within 0.2% of 1 is the same basis: the 4 PM auction is noise
+
+
+def basis(df: pd.DataFrame, ind: dict) -> pd.Series:
+    """(ticker, date) -> the factor that puts a session's prices on the daily file's basis.
+
+    The daily bars are adjusted for dividends and splits paid since (the feed downloads them adjusted); the session
+    bars are the prices that traded. So a stock that has paid a dividend or split since a date trades at a different
+    level in the two for that date (checked Dec 5, 2026 on the 60-day backfill: 114 tickers with a median gap over
+    1%, shipping companies and mortgage REITs 3-7%, EMBJ 4x before its reverse split, while the median ticker is
+    0.05% apart, the 4 PM auction against the last half-hour). The factor is the daily close over the session's
+    regular close as a centered 5-day median per ticker: the auction gap is day-to-day noise, a dividend or a split
+    is a step that the median keeps."""
+    try:
+        c = ind["close"]
+    except Exception:
+        return pd.Series(dtype=float)
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    reg = df.loc[df["session"] == "regular", ["ticker", "date", "close"]]
+    have = set(reg["ticker"])
+    c = c.loc[c.index >= df["date"].min(), [t for t in c.columns if t in have]]
+    if reg.empty or c.empty:
+        return pd.Series(dtype=float)
+    dl = c.stack()
+    dl.index = dl.index.set_names(["date", "ticker"])
+    dl = dl.rename("dclose").reset_index()
+    dl["date"] = pd.to_datetime(dl["date"]).dt.normalize()
+    m = reg.merge(dl, on=["ticker", "date"], how="inner")
+    m = m[(m["close"] > 0) & (m["dclose"] > 0)].sort_values(["ticker", "date"])
+    if m.empty:
+        return pd.Series(dtype=float)
+    m["f"] = (m["dclose"] / m["close"]).astype(float)
+    m["f"] = m.groupby("ticker")["f"].transform(lambda s: s.rolling(5, center=True, min_periods=1).median())
+    m.loc[(m["f"] - 1).abs() < BASIS_SNAP, "f"] = 1.0
+    return m.set_index(["ticker", "date"])["f"]
+
+
+def align(df: pd.DataFrame, ind: dict) -> tuple[pd.DataFrame, int]:
+    """The sessions outside regular hours put on the daily file's basis (see basis()); returns (df, rows scaled).
+    The regular session is never used from here: the study takes it from the daily bars, like the review."""
+    if df is None or df.empty:
+        return df, 0
+    f = basis(df, ind)
+    f = f[f != 1.0]
+    if f.empty:
+        return df, 0
+    out = df.copy()
+    ext = (out["session"] != "regular").to_numpy()
+    key = pd.MultiIndex.from_arrays([out.loc[ext, "ticker"], out.loc[ext, "date"]])
+    k = f.reindex(key).to_numpy(dtype=float)
+    k = np.where(np.isfinite(k), k, 1.0)
+    for col in ("open", "high", "low", "close"):       # the feed stores prices as float32: scale in float64
+        v = out[col].to_numpy(dtype=float).copy()
+        v[ext] = v[ext] * k
+        out[col] = v
+    return out, int((k != 1.0).sum())
+
+
 def index(df: pd.DataFrame, tickers=None) -> dict:
     """{(ticker, date, session): (open, high, low, close, volume)} for fast lookups."""
     if df is None or df.empty:
@@ -361,6 +420,7 @@ def study(alerts: list, ind: dict, df: pd.DataFrame, prev_doc: dict | None, now,
     summary, the verdict and the lines for the journal and the owner's evening summary."""
     start = str(start or cal.NIGHT_SESSION_FIRST_DAY)
     tickers = {a.get("ticker") for a in alerts}
+    df, scaled = align(df, ind)          # extended-hours prices on the daily bars' dividend and split basis
     seg = index(df, tickers)
     rows = setup_rows(alerts, ind, seg)
     doc = dict(prev_doc or {})
@@ -393,7 +453,7 @@ def study(alerts: list, ind: dict, df: pd.DataFrame, prev_doc: dict | None, now,
                                                "overnight_move_atr") if k in mk}
     doc.update({"updated_at": now.isoformat(timespec="seconds") if hasattr(now, "isoformat") else str(now),
                 "setups": setups, "months": folded, "days": days, "summary": summ, "verdict": ver,
-                "sessions_since": sessions_since})
+                "sessions_since": sessions_since, "basis_scaled_rows": scaled})
     doc["lines"] = lines(doc, mk)
     return doc
 
