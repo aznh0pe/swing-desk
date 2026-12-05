@@ -70,3 +70,23 @@ def test_no_scheduled_prompt_sends_a_writes_file_any_other_way():
         p = ROOT / t["prompt"]
         if p.exists() and "writes.json" in p.read_text():
             assert "engine.writes show" in p.read_text(), name
+
+
+def test_a_merge_goes_out_as_update_and_an_op_the_batch_does_not_take_is_caught(tmp_path, capsys):
+    """Dec 4, 2026: a chat-notes run's field merge was written as op "merge"; ArtifactData batch takes set, update or
+    delete, refused it, and the run had to resend it as update."""
+    doc = tmp_path / "docs" / "journal" / "2026-12-04-1514.json"
+    doc.parent.mkdir(parents=True)
+    doc.write_text(json.dumps({"insights": ["a corrected line"]}))
+    w = tmp_path / "writes.json"
+    w.write_text(json.dumps([[{"op": "merge", "collection": "journal", "doc_id": "2026-12-04-1514", "file_path": str(doc),
+                               "if_version": 3}]]))
+    assert W.main(["show", str(w)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "op merge is sent as update" in lines[0]
+    assert json.loads(lines[1]) == [{"op": "update", "collection": "journal", "doc_id": "2026-12-04-1514",
+                                     "file_path": str(doc), "if_version": 3}]
+    w.write_text(json.dumps([[{"op": "upsert", "collection": "journal", "doc_id": "2026-12-04-1514", "file_path": str(doc)}]]))
+    assert W.main(["show", str(w)]) == 1
+    msg = capsys.readouterr().out
+    assert msg.startswith("WRITES NOT READY") and "op 'upsert' is not one ArtifactData batch takes" in msg

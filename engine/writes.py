@@ -7,17 +7,30 @@ name matches its doc id) and printed one chunk per line, ready to pass to Artifa
 
     python3 -m engine.writes show <writes.json> [<writes.json> ...]   check, then print each chunk on one line
     python3 -m engine.writes check <writes.json> [...]                check only (exit 1 and say what is wrong)
+
+Dec 4, 2026: a chat-notes run wrote a field merge as op "merge", which ArtifactData "batch" refuses (it takes set,
+update or delete; "update" is its field merge). A "merge" is now sent as "update" and said so, and any other op is
+caught here before anything is sent.
 """
 import json
 import pathlib
 import sys
 
 
+BATCH_OPS = ("set", "update", "delete")       # what ArtifactData "batch" takes
+ALIASES = {"merge": "update"}                 # the database tools' field merge is "update" in a batch
+
+
 def load(path) -> list:
     data = json.loads(pathlib.Path(path).read_text())
     if data and isinstance(data[0], dict):  # a single chunk written flat
         data = [data]
-    return [c for c in data if c]
+    chunks = [c for c in data if c]
+    for c in chunks:
+        for w in c:
+            if w.get("op") in ALIASES:
+                w["_was"], w["op"] = w["op"], ALIASES[w["op"]]
+    return chunks
 
 
 def problems(chunks: list) -> list:
@@ -26,6 +39,9 @@ def problems(chunks: list) -> list:
         if len({w.get("url") for w in ch}) > 1:
             out.append(f"chunk {i}: its writes go to different artifacts")
         for w in ch:
+            if w.get("op") not in BATCH_OPS:
+                out.append(f"chunk {i}: {w.get('collection')}/{w.get('doc_id')}: op {w.get('op')!r} is not one ArtifactData "
+                           "batch takes (set, update or delete; a field merge is update)")
             fp = w.get("file_path")
             if fp is None:
                 continue
@@ -72,8 +88,10 @@ def main(argv=None):
                     if any(isinstance(w.get("if_version"), str) for w in c) else "")
             url = c[0].get("url")                # Dec 1, 2026: archives go to the vault artifact, not the dashboard
             where = f" ON URL {url} (the vault, NOT the dashboard)" if url else ""
-            print(f"CHUNK {i}/{len(ch)} of {f} ({len(c)} writes), pass to ArtifactData batch{where} exactly as printed{hint}:")
-            print(json.dumps([{k: v for k, v in w.items() if k != "url"} for w in c], separators=(",", ":")))
+            was = sorted({w["_was"] for w in c if w.get("_was")})
+            note = f" (op {', '.join(was)} is sent as update, ArtifactData's field merge)" if was else ""
+            print(f"CHUNK {i}/{len(ch)} of {f} ({len(c)} writes), pass to ArtifactData batch{where} exactly as printed{hint}{note}:")
+            print(json.dumps([{k: v for k, v in w.items() if k not in ("url", "_was")} for w in c], separators=(",", ":")))
     return 0
 
 
