@@ -487,13 +487,63 @@ def _session_bars(tickers: list[str], period: str) -> tuple[pd.DataFrame, list[s
     return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), failed
 
 
+STALE_DAYS = 7          # no daily bar for a week: the ticker stopped trading (acquired or delisted), not a failure
+
+
+def _active(out: pathlib.Path, tickers: list[str], now_et: dt.datetime) -> tuple[list[str], list[str]]:
+    """(active, stale): a ticker whose last daily bar is more than STALE_DAYS old stopped trading, so asking the source
+    for its intraday bars fails every day and would hide real failures (Dec 4, 2026: BKH, NWE, ROKU and ten more
+    still on the list, last bars mid-to-late November). A ticker with no daily bars yet (new on the list) is active."""
+    p = out / "daily.csv.gz"
+    if not p.exists():
+        return list(tickers), []
+    try:
+        last = pd.read_csv(p, usecols=["date", "ticker"]).groupby("ticker")["date"].max().astype(str)
+    except Exception as e:
+        errors.append(f"sessions: daily dates unreadable: {e!r}"[:160])
+        return list(tickers), []
+    cut = str(now_et.date() - dt.timedelta(days=STALE_DAYS))
+    stale = [t for t in tickers if t in last.index and last[t][:10] < cut]
+    gone = set(stale)
+    return [t for t in tickers if t not in gone], stale
+
+
+def _stored_tickers(files: list) -> set:
+    out = set()
+    for p in files:
+        try:
+            out |= set(pd.read_parquet(p, columns=["ticker"])["ticker"].unique())
+        except Exception:
+            pass
+    return out
+
+
 def mode_sessions(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
     d = out / SESSIONS_DIR
     have = sorted(d.glob("sessions_*.parquet")) if d.exists() else []
     backfill = not have
     period = "60d" if backfill else "5d"
-    log(f"sessions: {len(tickers)} tickers, {SESSIONS_INTERVAL} bars with extended hours, last {period}")
-    bars, failed = _session_bars([t for t in tickers if not t.startswith("^")], period)
+    names, stale = _active(out, [t for t in tickers if not t.startswith("^")], now_et)
+    log(f"sessions: {len(names)} tickers ({len(stale)} stopped trading, skipped), {SESSIONS_INTERVAL} bars with "
+        f"extended hours, last {period}")
+    bars, failed = _session_bars(names, period)
+    frames = [bars] if not bars.empty else []
+    if not backfill:
+        # a ticker with no stored sessions at all (its backfill failed, or it is new on the list) gets 60 days once
+        stored = _stored_tickers(have)
+        new = [t for t in names if t not in stored]
+        if new:
+            more, f60 = _session_bars(new, "60d")
+            if not more.empty:
+                frames.append(more)
+            failed = [t for t in failed if t not in set(new) - set(f60)]
+    if failed:                                     # one more pass for the few a batch dropped (Dec 4: ACN, VYLR)
+        more, failed = _session_bars(failed, period)
+        if not more.empty:
+            frames.append(more)
+    bars = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    if not bars.empty:                             # a ticker fetched twice (5 and 60 days) must not count its bars twice
+        bars = bars.drop_duplicates(subset=["ticker", "date"], keep="last")
     rows = summarize_sessions(bars)
     if rows.empty:
         errors.append("sessions: no bars")
@@ -505,6 +555,7 @@ def mode_sessions(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.
     meta.update({"sessions_asof": now_et.isoformat(timespec="minutes"), "sessions_for": str(last),
                  "sessions_months": months, "sessions_backfilled": bool(backfill) or meta.get("sessions_backfilled", False),
                  "sessions_tickers": int(recent["ticker"].nunique()), "sessions_failed": len(failed),
+                 "sessions_failed_tickers": sorted(failed)[:20], "sessions_stale": len(stale),
                  # whether the source carries the night session at all (unknown until Dec 7, 2026)
                  "sessions_night_rows": int(len(night)),
                  "sessions_night_last": str(night["date"].max().date()) if len(night) else None})
