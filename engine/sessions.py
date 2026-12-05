@@ -305,22 +305,42 @@ def _pct(x, nd=0) -> str:
 
 
 # ----------------------------------------------------------------------------- the market's sessions
+# Half-hours in each session outside regular hours (the post session of a 1 PM close has 14, counted the same way).
+HALF_HOURS = {"night": 14, "pre": 11, "post": 8}
+
+
 def market(df: pd.DataFrame, ind: dict, day=None) -> dict:
-    """The latest trade date's sessions on the desk's list (or `day`): volume share by session, how many tickers
-    traded at night, and the typical overnight move (last regular close to 9:30 AM) in units of each ticker's average
-    day range (atr10), against the same reading over the sessions before the night session began."""
+    """The latest trade date's sessions on the desk's list (or `day`): how many tickers traded in each session outside
+    regular hours, in how many of its half-hours, and the typical overnight move (last regular close to 9:30 AM) in
+    units of each ticker's average day range (atr10).
+
+    Counted by bars with trades, never by volume: the price feed (Yahoo's 30-minute bars with extended hours) carries
+    the prices of extended-hours trades but not their volume. Its pre-market volume is always 0, and its after-hours
+    volume is the regular session's closing auction landing in the first after-hours bar on some days (checked on
+    the 60-day backfill, Dec 4, 2026: 0 of 95,285 pre-market rows had volume; after-hours volume came on 69 to 1,809
+    of ~2,170 tickers a day, in one or two bars, up to 120% of the regular session's). So a ticker traded after hours
+    when it has a bar after the first after-hours half-hour (two or more bars: 4:30 PM on a full day); the night
+    and the pre-market count any bar.
+
+    The after-hours reading is the trade date before: the feed captures a day about 40 minutes after the close, before
+    its after-hours session ends at 8 PM, and the next day's capture (the last 5 days again) completes it."""
     if df is None or df.empty:
         return {}
     d = pd.Timestamp(day) if day is not None else df["date"].max()
     today = df[df["date"] == d]
     if today.empty:
         return {}
-    vol = today.groupby("session")["volume"].sum()
-    tot = float(vol.sum()) or float("nan")
-    share = {s: round(float(vol.get(s, 0)) / tot, 4) for s in ("night", "pre", "regular", "post")} if tot == tot else {}
+    earlier = df.loc[df["date"] < d, "date"]
+    post_day = earlier.max() if len(earlier) else None
+    traded, half_hours = {}, {}
+    for s, need in (("night", 1), ("pre", 1), ("post", 2)):
+        src = today if s != "post" else (df[df["date"] == post_day] if post_day is not None else today.iloc[0:0])
+        x = src[(src["session"] == s) & (src["bars"] >= need)]
+        traded[s] = int(x["ticker"].nunique())
+        half_hours[s] = int(x["bars"].median()) if len(x) else 0
     out = {"date": d.date().isoformat(), "tickers": int(today["ticker"].nunique()),
-           "night_tickers": int(today[(today["session"] == "night") & (today["volume"] > 0)]["ticker"].nunique()),
-           "volume_share": share}
+           "night_tickers": traded["night"], "traded": traded, "half_hours": half_hours,
+           "post_date": post_day.date().isoformat() if post_day is not None else None}
     try:
         c, atr = ind["close"], ind["atr10"].shift(1)
         if d in c.index:
@@ -369,7 +389,8 @@ def study(alerts: list, ind: dict, df: pd.DataFrame, prev_doc: dict | None, now,
     mk = market(df, ind)
     days = dict(doc.get("days") or {})
     if mk.get("date"):
-        days[mk["date"]] = {k: mk[k] for k in ("tickers", "night_tickers", "volume_share", "overnight_move_atr") if k in mk}
+        days[mk["date"]] = {k: mk[k] for k in ("tickers", "night_tickers", "traded", "half_hours", "post_date",
+                                               "overnight_move_atr") if k in mk}
     doc.update({"updated_at": now.isoformat(timespec="seconds") if hasattr(now, "isoformat") else str(now),
                 "setups": setups, "months": folded, "days": days, "summary": summ, "verdict": ver,
                 "sessions_since": sessions_since})
@@ -393,23 +414,27 @@ def lines(doc: dict, mk: dict) -> list:
     mk = mk or {}
     n = doc.get("sessions_since") or 0
     start = doc.get("start") or str(cal.NIGHT_SESSION_FIRST_DAY)
-    sh = mk.get("volume_share") or {}
+    tr, hh = mk.get("traded") or {}, mk.get("half_hours") or {}
     if mk.get("date"):
-        day = _day(mk["date"])
+        day, tot = _day(mk["date"]), f"{mk.get('tickers', 0):,}"
+        move = (f"; the typical move from the close to the next open was {mk['overnight_move_atr']:.2f} of a day's "
+                "average range" if mk.get("overnight_move_atr") is not None else "")
+        pd_ = mk.get("post_date")
+        try:
+            after = "1:30 PM" if pd_ and cal.is_early_close(cal._d(pd_)) else "4:30 PM"
+        except Exception:
+            after = "4:30 PM"
+        pre = f"{tr.get('pre', 0):,} traded in the pre-market"
+        hp = f"in a median {hh.get('pre', 0)} of its 11 half-hours"
+        post = f" and {tr.get('post', 0):,} after hours on {_day(pd_)} (after {after})" if pd_ else ""
         if mk["date"] < start:
-            out.append(f"Before the night session (it opens Sun Dec 6, 9 PM ET): on {day} the pre-market traded "
-                       f"{100 * sh.get('pre', 0):.1f}% and after hours {100 * sh.get('post', 0):.1f}% of the day's volume on "
-                       f"our list" + (f"; the typical move from the close to the next open was {mk['overnight_move_atr']:.2f} "
-                                     "of a day's average range" if mk.get("overnight_move_atr") is not None else "") + ".")
+            out.append(f"Before the night session (it opens Sun Dec 6, 9 PM ET): of our {tot} stocks and ETFs, {pre} on "
+                       f"{day} ({hp}){post}{move}.")
         elif mk.get("night_tickers"):
-            out.append(f"Night session {n} ({day}): it traded {100 * sh.get('night', 0):.1f}% of the day's volume on our "
-                       f"list, {mk['night_tickers']} of {mk['tickers']} tickers traded at night; pre-market "
-                       f"{100 * sh.get('pre', 0):.1f}%, after hours {100 * sh.get('post', 0):.1f}%"
-                       + (f"; the typical move from the close to the open was {mk['overnight_move_atr']:.2f} of a day's "
-                          "average range" if mk.get("overnight_move_atr") is not None else "") + ".")
+            out.append(f"Night session {n} ({day}): {mk['night_tickers']:,} of our {tot} stocks and ETFs traded at night "
+                       f"(in a median {hh.get('night', 0)} of its 14 half-hours); {pre} ({hp}){post}{move}.")
         else:
-            out.append(f"Night session {n} ({day}): the price feed showed no night trades on our list (pre-market "
-                       f"{100 * sh.get('pre', 0):.1f}%, after hours {100 * sh.get('post', 0):.1f}% of the day's volume). "
+            out.append(f"Night session {n} ({day}): the price feed showed no night trades on our list ({pre}{post}). "
                        "Claude is checking whether the feed carries the night session.")
     s = doc.get("summary") or {}
     since, before = s.get("since") or {}, s.get("before") or {}

@@ -226,7 +226,8 @@ def test_the_daily_reading_is_kept_for_good_and_says_what_was_found_and_what_is_
     now = dt.datetime.combine(idx[-1].date(), dt.time(15, 30), tzinfo=cal.PT)
     doc = SS.study(alerts, ind, df, None, now, start="2026-12-07")
     assert doc["setups"] and set(next(iter(doc["setups"].values()))["v"]) == set(SS.VARIANTS)
-    assert doc["days"][idx[-1].date().isoformat()]["volume_share"]["pre"] > 0
+    day = doc["days"][idx[-1].date().isoformat()]
+    assert day["traded"] == {"night": 0, "pre": 3, "post": 3} and "volume_share" not in day
     ln = doc["lines"]
     assert ln[0].startswith("Before the night session (it opens Sun Dec 6, 9 PM ET):")
     assert any(x.startswith("Before Dec 7 (no night session yet): as sent") for x in ln)
@@ -249,7 +250,9 @@ def test_the_evening_summary_carries_the_days_23_5_reading_and_flags_a_review_wi
     from engine import attention as A
     mon = dt.datetime(2026, 12, 7, 18, 13, tzinfo=cal.PT)
     st = tmp_path / "st"
-    lines = ["Night session 1 (Mon Dec 7): it traded 0.9% of the day's volume on our list.",
+    lines = ["Night session 1 (Mon Dec 7): 1,412 of our 2,173 stocks and ETFs traded at night (in a median 5 of its 14 "
+             "half-hours); 1,980 traded in the pre-market (in a median 6 of its 11 half-hours) and 1,204 after hours on Fri Dec 4 "
+             "(after 4:30 PM).",
              "No timing change planned yet: 30 graded setups and 20 sessions since Dec 7 are needed; 0 and 1 so far."]
     _jw(st, "journal", "2026-12-07-1514", date="2026-12-07", started_at="2026-12-07T15:14:00-08:00",
         overnight_watch={"line": "older reading", "timing": {"lines": lines}})
