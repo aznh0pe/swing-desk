@@ -109,8 +109,9 @@ def test_fast_top_up_replay_matches_the_day_by_day_rule():
     assert empty_pk.empty and empty_wk.empty
 
 
-def test_top_up_floors_relax_only_when_the_strict_ones_cannot_keep_the_week_on_pace(monkeypatch):
-    monkeypatch.setattr(CB, "TOPUP_MIN_TRADES", 60)
+def test_top_up_floors_relax_only_when_the_strict_ones_cannot_keep_the_week_on_pace():
+    # (until Dec 5, 2026 this test set TOPUP_MIN_TRADES to 60, which never reached _choose_topup_rule's default: its
+    # results were always those of the 150 floor, which it now uses openly)
     # top-ups win 70% and earn well: the strict floors pass, nothing is relaxed
     good = CB.calibrate_topups(_signals(), 84, 0.76, 5, None)
     assert good["topup_ok"] and good["topup_floors"] == "strict" and good["topup_note"] == ""
@@ -121,6 +122,25 @@ def test_top_up_floors_relax_only_when_the_strict_ones_cannot_keep_the_week_on_p
     # top-ups that lose money never pass, whatever the pace
     bad = CB.calibrate_topups(_signals(band_wins=6, band_ret=0.012), 84, 0.76, 5, None)
     assert not bad["topup_ok"]
+
+
+def test_a_top_up_rule_that_is_seldom_needed_is_judged_on_fewer_top_ups():
+    """Dec 5, 2026: with the research strategies the refit's A+ setups alone filled 69.5% of weeks, no rule reached
+    150 top-ups, top-ups went off, and the research gate dropped all 24 research strategies on that desk's coverage."""
+    busy = _signals(ap_weeks=0.8)                          # A+ setups alone fill about 80% of weeks
+    res = CB.calibrate_topups(busy, 84, 0.76, 5, None)
+    assert res["oos_weeks_at_min_aplus_only"] >= CB.TOPUP_FEW_COVER
+    assert CB.TOPUP_MIN_TRADES_FEW <= res["oos_topup_trades"] < CB.TOPUP_MIN_TRADES
+    assert res["topup_ok"] and res["topup_floors"] == "strict+few" and "seldom needed" in res["topup_note"]
+    assert res["oos_weeks_at_min"] > res["oos_weeks_at_min_aplus_only"]
+    # the quality floors still decide: seldom-needed top-ups that lose money stay off
+    assert not CB.calibrate_topups(_signals(ap_weeks=0.8, band_wins=6, band_ret=0.012), 84, 0.76, 5, None)["topup_ok"]
+
+
+def test_a_thin_band_in_weeks_the_a_plus_setups_leave_short_still_needs_the_full_count(monkeypatch):
+    monkeypatch.setattr(CB, "TOPUP_MIN_TRADES", 10_000)    # no rule reaches the count...
+    sparse = CB.calibrate_topups(_signals(ap_weeks=0.3), 84, 0.76, 5, None)
+    assert sparse["oos_weeks_at_min_aplus_only"] < CB.TOPUP_FEW_COVER and not sparse["topup_ok"]   # ...and A+ fill few weeks
 
 
 # ----------------------------------------------------------------------------- research gate

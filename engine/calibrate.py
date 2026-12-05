@@ -301,6 +301,8 @@ def _growth_pick(post: pd.DataFrame, near: list, base, topup_min_week: int, risk
 
 # ----------------------------------------------------------------------------- weekly top-ups
 TOPUP_MIN_TRADES = 150   # filled top-ups 2022-now before a top-up rule can be chosen
+TOPUP_MIN_TRADES_FEW = 60   # ...or this many when the A+ setups alone already fill most weeks (see calibrate_topups)
+TOPUP_FEW_COVER = 0.60      # "most weeks": the A+ setups alone reach the weekly minimum in this share of weeks
 RESEARCH_GATE = {"win_slack": 0.005, "avg_slack": 0.0005, "per_week": 0.8, "win_gain_fewer": 0.02,
                  # win rate comes first: a slightly smaller average trade is accepted when the win rate rises and the
                  # A+ set as a whole earns more on unseen data (more winning setups), never below the A+ floor
@@ -444,7 +446,7 @@ def _topup_pwins(pw: float) -> list:
     return sorted(x for x in grid if x <= round(pw, 2) + 1e-9)
 
 
-def _choose_topup_rule(s: pd.DataFrame, sc: float, pw: float, min_week: int, min_trades: int = TOPUP_MIN_TRADES):
+def _choose_topup_rule(s: pd.DataFrame, sc: float, pw: float, min_week: int, min_trades: int | None = None):
     """The top-up bar, among rules whose replayed top-ups clear the trade-count, average-trade and profit-factor
     floors, win at least TOPUP_WIN_FLOOR and stay within TOPUP_WIN_BAND of the best rule's win rate: win rate first.
     Of the rules that keep TOPUP_COVER_TARGET of weeks at the minimum, the one that wins most often (ties within
@@ -452,6 +454,7 @@ def _choose_topup_rule(s: pd.DataFrame, sc: float, pw: float, min_week: int, min
     most weeks. When no strict rule keeps the pace, rules that clear the softer floors (see TOPUP_SOFT_PF) compete
     too. None if no rule clears either set of floors.
     Returns (win rate, weekly coverage, floor, win bar, stats, top-ups, weeks, soft)."""
+    min_trades = TOPUP_MIN_TRADES if min_trades is None else min_trades     # read when called (tests can set it)
     rules = []
     for floor in range(max(40, int(sc) - 30), int(sc), 2):
         for tpw in _topup_pwins(pw):
@@ -522,6 +525,15 @@ def calibrate_topups(post: pd.DataFrame, sc: float, pw: float, min_week: int = 5
     best = _choose_topup_rule(s, sc, pw, min_week)
     _, wk_ap = simulate_topups(s, sc, pw, 999, 9.0, min_week)
     ap_cover = round(float((wk_ap >= min_week).mean()), 3) if len(wk_ap) else None
+    few = False
+    if best is None and ap_cover is not None and ap_cover >= TOPUP_FEW_COVER:
+        # Dec 5, 2026: with the research strategies the refit's A+ setups alone reached the weekly minimum in 69.5% of
+        # weeks, so no rule sent the 150 top-ups the floor asks for and top-ups went off; the research gate then
+        # weighed that desk (A+ setups only) against one with top-ups, and dropped all 24 research strategies although
+        # they lifted the A+ win rate 1.5 points and the average trade by half. A rule that is seldom needed is judged
+        # on 60 top-ups (the floor of a half-window choice); its win, average-trade and profit-factor floors stay.
+        best = _choose_topup_rule(s, sc, pw, min_week, min_trades=TOPUP_MIN_TRADES_FEW)
+        few = best is not None
     if best is None:
         return {"topup_ok": False, "topup_min_week": min_week, "oos_weeks_at_min_aplus_only": ap_cover,
                 "topup_floor": int(sc) - 8, "topup_pwin": round(pw - 0.03, 2), "topup_excluded": {},
@@ -542,7 +554,8 @@ def calibrate_topups(post: pd.DataFrame, sc: float, pw: float, min_week: int = 5
         # win rate comes first: a strategy whose top-ups lose money (profit factor under 1) goes even if a few
         # weeks then fall short of the pace; a merely trailing one goes only while the weekly coverage holds
         losing = all((_trade_stats(pk[pk["strategy"] == n]).get("profit_factor") or 0) < 1.0 for n in more)
-        if st2["trades"] < TOPUP_MIN_TRADES or st2["win_rate"] < st["win_rate"] or (c2 < cover0 - 0.05 and not losing):
+        if st2["trades"] < (TOPUP_MIN_TRADES_FEW if few else TOPUP_MIN_TRADES) or st2["win_rate"] < st["win_rate"] \
+                or (c2 < cover0 - 0.05 and not losing):
             break
         excl, pk, wk, st, cover = trial, pk2, wk2, st2, c2
     weeks = max(1, len(wk))
@@ -553,10 +566,13 @@ def calibrate_topups(post: pd.DataFrame, sc: float, pw: float, min_week: int = 5
            "oos_topup_pf": st["profit_factor"], "oos_topup_trades": st["trades"],
            "oos_topup_sent_per_week": round(len(pk) / weeks, 2), "oos_weeks_at_min": round(cover, 3),
            "oos_weeks_at_min_aplus_only": ap_cover, "topup_by_year": by_year, "topup_by_strategy": by_strategy,
-           "topup_floors": "soft" if soft else "strict",
-           "topup_note": (f"No top-up rule that clears the usual floors (profit factor {TOPUP_MIN_PF}) keeps "
-                          f"{100 * TOPUP_COVER_TARGET:.0f}% of weeks on pace, so this rule passed the softer floors: its top-ups "
-                          f"won {100 * st['win_rate']:.1f}% with a profit factor of {st['profit_factor']}.") if soft else ""}
+           "topup_floors": ("soft" if soft else "strict") + ("+few" if few else ""),
+           "topup_note": ((f"No top-up rule that clears the usual floors (profit factor {TOPUP_MIN_PF}) keeps "
+                           f"{100 * TOPUP_COVER_TARGET:.0f}% of weeks on pace, so this rule passed the softer floors: its top-ups "
+                           f"won {100 * st['win_rate']:.1f}% with a profit factor of {st['profit_factor']}.") if soft else "")
+                          + ((" " if soft else "") + f"The A+ setups alone reach the weekly minimum in {100 * ap_cover:.0f}% of "
+                             f"weeks, so top-ups are seldom needed: this rule was judged on {st['trades']} of them (at least "
+                             f"{TOPUP_MIN_TRADES_FEW} instead of {TOPUP_MIN_TRADES})." if few else "")}
     if cal_end is not None:
         ce = pd.Timestamp(cal_end)
         se, sl = s[s["signal_date"] < ce], s[s["signal_date"] >= ce]
