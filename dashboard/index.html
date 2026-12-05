@@ -2102,22 +2102,43 @@ document.addEventListener("pointerup", ptrUp, true); document.addEventListener("
   db.collection("lessons").orderBy("archived_at", "desc").limit(20).onSnapshot((s) => { S.lessonShards = list(s); rerender(); }, onErr("lessons"));
   db.collection("research_results").orderBy("tested_at", "desc").limit(600).onSnapshot((s) => { S.results = list(s); rerender(); }, onErr("research results"));
   db.collection("journal").orderBy("date", "desc").limit(60).onSnapshot((s) => { S.journal = list(s); rerender(); }, onErr("journal"));
-  db.doc("strategy/params").onSnapshot((d) => { S.params = d.exists ? d.data() : null; rerender(); }, onErr("strategy params"));
-  // Nov 28, 2026: the report can continue in detail documents (engine/bigdoc.py); the cards read the merged report
-  const btDetail = {}, btWatch = {};
-  let btHead = null;
-  const mergeBacktest = () => {
-    if (!btHead || !(btHead.detail_docs || []).length) { S.backtest = btHead; return; }
-    const full = { ...btHead };
-    for (const id of btHead.detail_docs) {
-      const d = btDetail[id];
+  // the merge of engine/bigdoc.py: a main document plus the parts its detail documents hold (the main document wins)
+  const mergeParts = (head, det) => {
+    const full = { ...head };
+    for (const id of head.detail_docs || []) {
+      const d = det[id];
       if (!d || !d.parts) continue;
       for (const [k, v] of Object.entries(d.parts)) {
         if ((d.whole || []).includes(k)) { if (!(k in full)) full[k] = v; }
         else if (v && typeof v === "object") full[k] = { ...v, ...(full[k] && typeof full[k] === "object" ? full[k] : {}) };
       }
     }
-    S.backtest = full;
+    return full;
+  };
+  // Dec 5, 2026: the parameters can continue in detail documents too (bigdoc.split_params: the inner params list them)
+  const pDetail = {}, pWatch = {};
+  let pHead = null;
+  const mergeParams = () => {
+    const inner = pHead && pHead.params;
+    if (!inner || !(inner.detail_docs || []).length) { S.params = pHead; return; }
+    const full = mergeParts(inner, pDetail);
+    delete full.detail_docs;
+    S.params = { ...pHead, params: full };
+  };
+  db.doc("strategy/params").onSnapshot((d) => {
+    pHead = d.exists ? d.data() : null;
+    for (const id of (pHead && pHead.params && pHead.params.detail_docs) || []) {
+      if (pWatch[id]) continue;
+      pWatch[id] = db.doc("strategy/" + id).onSnapshot((dd) => { pDetail[id] = dd.exists ? dd.data() : null; mergeParams(); rerender(); }, onErr("params detail"));
+    }
+    mergeParams(); rerender();
+  }, onErr("strategy params"));
+  // Nov 28, 2026: the report can continue in detail documents (engine/bigdoc.py); the cards read the merged report
+  const btDetail = {}, btWatch = {};
+  let btHead = null;
+  const mergeBacktest = () => {
+    if (!btHead || !(btHead.detail_docs || []).length) { S.backtest = btHead; return; }
+    S.backtest = mergeParts(btHead, btDetail);
   };
   db.doc("strategy/backtest").onSnapshot((d) => {
     btHead = d.exists ? d.data() : null;

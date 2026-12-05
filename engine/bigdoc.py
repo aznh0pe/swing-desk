@@ -103,3 +103,43 @@ def load(collection: dict, doc_id: str) -> tuple[dict | None, dict | None, dict]
     docs = {i: (collection.get(i) or {}).get("doc") for i in ((head or {}).get("detail_docs") or [])}
     docs = {i: d for i, d in docs.items() if d}
     return merge(head, docs), head, docs
+
+
+# ----------------------------------------------------------------------------- the parameters (strategy/params)
+# Dec 5, 2026: strategy/params is {"params": P, "updated_at", "changelog_entry"} and P is what every scan scores with
+# (models, research specs, conditions, strategies, tiers, grading). It reached 178 KB of 256 that day. It splits the
+# way the report does, one level down: P's large tables (models, custom, ...) continue member by member in detail
+# documents listed in P["detail_docs"]; "strategies" and "tiers" always stay in the main document (the weekly sanity
+# step and the checks read them there). Readers merge through load_params, which also names any listed detail
+# document that is missing, so that no scan ever scores with part of the parameters.
+PARAMS_PIN = ("strategies", "tiers")
+
+
+def split_params(doc: dict, detail_id: str, budget: int = HEAD_BUDGET) -> tuple[dict, list]:
+    """(main params document, detail documents): the inner params split like a report, PARAMS_PIN kept in place."""
+    inner = doc.get("params") if isinstance(doc.get("params"), dict) else None
+    if inner is None:
+        return doc, []
+    pinned = {k: inner[k] for k in PARAMS_PIN if k in inner}
+    rest = {k: v for k, v in inner.items() if k not in pinned and k != "detail_docs"}
+    outer = _b({k: v for k, v in doc.items() if k != "params"}) + _b(pinned) + 64
+    head, details = split(rest, detail_id, budget=max(1, budget - outer))
+    for d in details:
+        d["of"] = "params"
+    head = {**pinned, **head}
+    if not details:
+        head.pop("detail_docs", None)
+    return {**doc, "params": head}, details
+
+
+def load_params(collection: dict) -> tuple[dict | None, list]:
+    """(the params document with its inner params whole, ids of listed detail documents that are missing) from a
+    loaded strategy collection ({id: {"doc": ...}}). A document that lists no detail documents is returned as is."""
+    head = (collection.get("params") or {}).get("doc")
+    inner = head.get("params") if isinstance(head, dict) and isinstance(head.get("params"), dict) else None
+    ids = list((inner or {}).get("detail_docs") or [])
+    if not ids:
+        return head, []
+    docs = {i: (collection.get(i) or {}).get("doc") for i in ids}
+    missing = [i for i, d in docs.items() if not d]
+    return {**head, "params": merge(inner, {i: d for i, d in docs.items() if d})}, missing

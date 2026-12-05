@@ -255,8 +255,11 @@ LATEST_KEEP = ("id", "idea_id", "label", "verdict", "tested_at", "path", "all_we
 def _live_ids(state_dir) -> set:
     """Research ideas that trade (in strategy/params): never archived while live."""
     out = set()
-    for did, v in (PF.load_collection(state_dir, "strategy") if state_dir else {}).items():
-        doc = v["doc"]
+    strat = PF.load_collection(state_dir, "strategy") if state_dir else {}
+    from . import bigdoc as BD
+    whole = BD.load_params(strat)[0] if strat else None       # the params whole, if they continue in detail documents
+    docs = [v["doc"] for v in strat.values()] + ([whole] if whole else [])
+    for doc in docs:
         pr = doc.get("params") if isinstance(doc.get("params"), dict) else doc
         for k in ("custom", "strategies"):
             if isinstance(pr.get(k), dict):
@@ -371,11 +374,13 @@ def deletes(hk_dir, state_dir=None, now=None) -> tuple[list, dict]:
         report["runs_deleted"] += 1
     strat = PF.load_collection(state_dir, "strategy") if state_dir else {}
     used = set(((strat.get("backtest") or {}).get("doc") or {}).get("detail_docs") or [])
+    pin = ((strat.get("params") or {}).get("doc") or {}).get("params")
+    used |= set((pin.get("detail_docs") or []) if isinstance(pin, dict) else [])     # Dec 5, 2026: the params' too
     day = (now.date() - dt.timedelta(days=DETAIL_KEEP_DAYS)).strftime("%Y%m%d")
     report["details_deleted"] = 0
-    for did, v in sorted(strat.items()):   # last weeks' detail documents of the backtest report (engine.bigdoc)
-        m = re.match(r"^backtest_detail_(\d{8})-", did)
-        if m and strat.get("backtest") and did not in used and m.group(1) < day:
+    for did, v in sorted(strat.items()):   # earlier detail documents of the backtest report and the params (engine.bigdoc)
+        m = re.match(r"^(backtest|params)_detail_(\d{8})-", did)
+        if m and strat.get(m.group(1)) and did not in used and m.group(2) < day:
             ops.append({"op": "delete", "collection": "strategy", "doc_id": did, "if_version": _ver(v, "strategy", did)})
             report["details_deleted"] += 1
     return [ops[i:i + CHUNK] for i in range(0, len(ops), CHUNK)], report

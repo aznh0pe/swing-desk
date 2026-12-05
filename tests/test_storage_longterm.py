@@ -340,6 +340,21 @@ def test_housekeeping_deletes_detail_documents_no_report_points_to(tmp_path):
     assert not any("backtest_detail" in p for p in doc["largest"])
 
 
+def test_housekeeping_deletes_params_detail_documents_the_params_no_longer_list(tmp_path):
+    """Dec 5, 2026: strategy/params can continue in detail documents (bigdoc.split_params); a re-based params
+    document lists new ones, and the earlier ones go after DETAIL_KEEP_DAYS like the report's."""
+    st = tmp_path / "st"
+    now = dt.datetime(2026, 12, 15, 15, 30, tzinfo=cal.PT)
+    _doc(st, "strategy", "params", version=7, params={"detail_docs": ["params_detail_20261214-1515"], "strategies": {}})
+    _doc(st, "strategy", "params_detail_20261214-1515", version=1, parts={})         # listed: kept
+    _doc(st, "strategy", "params_detail_20261207-1515", version=1, parts={})         # re-based since, old: deleted
+    _doc(st, "strategy", "params_detail_20261213-1515", version=1, parts={})         # unused but recent: kept
+    chunks, rep = HK.deletes(tmp_path / "hk", st, now)
+    assert [o for c in chunks for o in c] == [{"op": "delete", "collection": "strategy", "doc_id": "params_detail_20261207-1515", "if_version": 1}]
+    doc, line, warn = ST.report(st, None, now)
+    assert not any("params_detail" in p for p in doc["largest"])
+
+
 def test_the_dashboard_merges_the_report_the_same_way(tmp_path):
     import re, shutil, subprocess
     from engine import bigdoc as BD
@@ -348,11 +363,12 @@ def test_the_dashboard_merges_the_report_the_same_way(tmp_path):
         pytest.skip("node not available")
     html = (ROOT / "dashboard" / "index.html").read_text()
     m = re.search(r"const mergeBacktest = \(\) => \{.*?\n  \};", html, re.S)
-    assert m and 'db.doc("strategy/" + id).onSnapshot' in html
+    mp = re.search(r"const mergeParts = \(head, det\) => \{.*?\n  \};", html, re.S)   # Dec 5, 2026: shared with the params
+    assert m and mp and 'db.doc("strategy/" + id).onSnapshot' in html
     rep = _report()
     head, details = BD.split(rep, "backtest_detail_1")
-    js = ("const S = {}; let btHead = %s; const btDetail = %s;\n%s\nmergeBacktest(); const out = {...S.backtest}; delete out.detail_docs; console.log(JSON.stringify(out));"
-          % (json.dumps(head), json.dumps({d["id"]: d for d in details}), m.group(0)))
+    js = ("const S = {}; let btHead = %s; const btDetail = %s;\n%s\n%s\nmergeBacktest(); const out = {...S.backtest}; delete out.detail_docs; console.log(JSON.stringify(out));"
+          % (json.dumps(head), json.dumps({d["id"]: d for d in details}), mp.group(0), m.group(0)))
     f = tmp_path / "m.js"
     f.write_text(js)
     out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)

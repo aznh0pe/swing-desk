@@ -36,7 +36,8 @@ HISTORY_KEEP = 120
 ALERT_KEEP_DAYS = 121         # full alert documents live this long (housekeep.ARCHIVE_ALERTS_DAYS + a day)
 ARCHIVE_SHARE = 0.25          # an archived alert keeps about a quarter of its size
 SELF_FITTING = ("scans",)     # collections whose documents the engine already trims to fit
-FITTED_DOCS = ("strategy/backtest_detail_", "archive/")   # documents the engine sizes itself (engine.bigdoc, engine.housekeep)
+FITTED_DOCS = ("strategy/backtest_detail_", "strategy/params_detail_", "archive/")   # documents the engine sizes itself
+#                                                       (engine.bigdoc, engine.housekeep)
 
 
 def doc_bytes(doc) -> int:

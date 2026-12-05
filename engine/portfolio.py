@@ -153,7 +153,12 @@ def load_state(state_dir) -> dict:
     params_doc = None
     strat = load_collection(sd, "strategy")
     if "params" in strat:
-        params_doc = strat["params"]["doc"]
+        from . import bigdoc as BD
+        params_doc, missing = BD.load_params(strat)     # Dec 5, 2026: the params can continue in detail documents
+        if missing:
+            raise RuntimeError("strategy/params continues in detail documents that were not exported ("
+                               + ", ".join(missing) + "): export the whole strategy collection again. A scan never "
+                               "scores with part of the parameters.")
     return {"settings": settings, "trades": load_collection(sd, "trades"),
             "ledger": load_collection(sd, "ledger"), "alerts": load_collection(sd, "alerts"),
             "scans": load_collection(sd, "scans"), "learning": load_collection(sd, "learning"), "params_doc": params_doc,

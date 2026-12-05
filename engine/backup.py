@@ -91,7 +91,7 @@ def evidence_day(state_dir) -> str | None:
     try:
         from . import bigdoc as BD
         strat = PF.load_collection(state_dir, "strategy")
-        doc = BD.load(strat, "params")[0] or {}
+        doc = BD.load_params(strat)[0] or {}
         g = (doc.get("params") or doc).get("grading") or {}
         return _stamp(g.get("evidence_at") or (g.get("growth_check") or {}).get("updated"))
     except Exception:
