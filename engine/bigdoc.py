@@ -143,3 +143,86 @@ def load_params(collection: dict) -> tuple[dict | None, list]:
     docs = {i: (collection.get(i) or {}).get("doc") for i in ids}
     missing = [i for i, d in docs.items() if not d]
     return {**head, "params": merge(inner, {i: d for i, d in docs.items() if d})}, missing
+
+
+# ----------------------------------------------------------------------------- the writers of strategy/params
+# Dec 6, 2026 (step B): the daily review is the one writer that re-bases the parameters: when the whole document
+# passes PARAMS_SPLIT_AT it saves new detail documents and the main document in one batch. The writers that can save
+# only the main document (the promotion check, the tier check, the weekly recalibration) save the whole document while
+# it fits under PARAMS_WHOLE_MAX (that undoes a split until the next review), else a main document against the saved
+# detail documents, else nothing, with a clear run problem. Every split is checked to read back to the same parameters
+# before it is offered for saving.
+PARAMS_SPLIT_AT = 10 ** 12      # set to 200_000 once the live rehearsal has passed (see the Operations doc, Dec 6)
+PARAMS_WHOLE_MAX = 245_000      # the most a main-document-only writer saves whole (the database's limit is 256 KB)
+
+
+def _norm(x):
+    return json.loads(json.dumps(x, default=str))
+
+
+def _clean(doc: dict) -> dict:
+    inner = doc.get("params") if isinstance(doc.get("params"), dict) else None
+    if inner is None:
+        return dict(doc)
+    return {**doc, "params": {k: v for k, v in inner.items() if k != "detail_docs"}}
+
+
+def params_detail_id(now) -> str:
+    return f"params_detail_{now.strftime('%Y%m%d-%H%M')}"
+
+
+def saved_params(collection: dict) -> tuple[dict | None, dict]:
+    """(the params document as saved, its listed detail documents that exist, by id) from a loaded strategy collection."""
+    head = (collection.get("params") or {}).get("doc")
+    inner = head.get("params") if isinstance(head, dict) and isinstance(head.get("params"), dict) else {}
+    docs = {i: (collection.get(i) or {}).get("doc") for i in (inner.get("detail_docs") or [])}
+    return head, {i: d for i, d in docs.items() if d}
+
+
+def rebase_params(doc: dict, detail_id: str, at: int | None = None) -> tuple[dict, list]:
+    """The daily review's save: (main document, new detail documents). The whole document while it is no larger than
+    `at` (PARAMS_SPLIT_AT), else split_params; a split that does not merge back to the same parameters is an error."""
+    at = PARAMS_SPLIT_AT if at is None else at
+    whole = _clean(doc)
+    if not isinstance(whole.get("params"), dict) or _b(whole) <= at:
+        return whole, []
+    head, details = split_params(whole, detail_id)
+    if not details:
+        return whole, []
+    back = merge(head["params"], {d["id"]: d for d in details})
+    if _norm(back) != _norm(whole["params"]):
+        raise RuntimeError("the parameters split did not read back whole; nothing was split")
+    return head, details
+
+
+def params_to_save(doc: dict, saved_head: dict | None, saved_docs: dict) -> tuple[dict | None, str]:
+    """For a writer that saves only the main document: (document to save, "whole" | "head"), or (None, the problem).
+    `doc` is the whole new document; `saved_head` and `saved_docs` are strategy/params and its detail documents as
+    saved (saved_params)."""
+    whole = _clean(doc)
+    n = _b(whole)
+    if n <= PARAMS_WHOLE_MAX:
+        return whole, "whole"
+    inner = (saved_head or {}).get("params") if isinstance((saved_head or {}).get("params"), dict) else {}
+    ids = [i for i in (inner.get("detail_docs") or []) if saved_docs.get(i)]
+    if ids:
+        head_inner = resplit(whole["params"], inner, saved_docs)
+        head = {**whole, "params": head_inner}
+        if _norm(merge(head_inner, {i: saved_docs[i] for i in ids})) == _norm(whole["params"]) and _b(head) <= PARAMS_WHOLE_MAX:
+            return head, "head"
+    return None, (f"strategy/params would be {n:,} bytes, over the {PARAMS_WHOLE_MAX:,} a run can save whole, and "
+                  + ("it does not fit beside its saved detail documents" if ids else "it has no saved detail documents to fit beside")
+                  + ": nothing was saved. The daily review re-bases it (bigdoc.PARAMS_SPLIT_AT); tell Claude in the Swing Desk chat.")
+
+
+def read_params_file(doc: dict, saved_docs: dict) -> dict:
+    """A doc_params.json as a whole document: a main document saved against detail documents is merged with them;
+    a detail document it lists that is not in `saved_docs` is an error (never score with part of the parameters)."""
+    inner = doc.get("params") if isinstance(doc.get("params"), dict) else None
+    ids = list((inner or {}).get("detail_docs") or [])
+    if not ids:
+        return doc
+    missing = [i for i in ids if not saved_docs.get(i)]
+    if missing:
+        raise RuntimeError("the parameters file continues in detail documents that were not exported (" + ", ".join(missing) + ")")
+    return {**doc, "params": merge(inner, {i: saved_docs[i] for i in ids})}

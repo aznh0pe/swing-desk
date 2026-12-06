@@ -34,6 +34,20 @@ from . import rules as R
 from . import strategies as S
 from .portfolio import load_collection, load_state
 
+
+def _save_params_doc(out, doc: dict, state_dir=None) -> str:
+    """Write doc_params.json for a writer that saves only the main document (the promotion check, the tier check, the
+    weekly recalibration, the top-up refit): the whole document while it fits, else a main document against the saved
+    detail documents (bigdoc.params_to_save). Dec 6, 2026: a document that fits neither way is a run problem, never a
+    refused or partial save. Returns "whole" or "head"."""
+    from . import bigdoc as BD
+    head, docs = BD.saved_params(load_collection(state_dir, "strategy")) if state_dir else (None, {})
+    to_save, how = BD.params_to_save(doc, head, docs)
+    if to_save is None:
+        raise RuntimeError(how)
+    (pathlib.Path(out) / "doc_params.json").write_text(json.dumps(to_save, default=str))
+    return how
+
 GRIDS = {
     "MR_STRETCH": {
         "entry": [{"rsi2_max": r, "k_atr": k} for r in (5, 10) for k in (0.0, 0.3, 0.6, 0.9)],
@@ -1444,15 +1458,19 @@ def run_backtest(data_dir, out_dir, split="2022-01-01", strategies=None, log=pri
     from . import bigdoc as BD   # one document holds 256 KB: the report's largest parts continue in detail documents
     bt_doc, bt_details = BD.split(bt_doc, "backtest_detail_" + cal.now_pt().strftime("%Y%m%d-%H%M"))
     (out / "doc_backtest.json").write_text(json.dumps(bt_doc, default=str))
-    (out / "doc_params.json").write_text(json.dumps({"params": P, "updated_at": P["updated"],
-                                                     "changelog_entry": changes or ["Weekly recalibration: no material changes."]}, default=str))
-    # re-tested research ideas: new (create-only) result documents
-    rw = []
+    _save_params_doc(out, {"params": P, "updated_at": P["updated"],
+                           "changelog_entry": changes or ["Weekly recalibration: no material changes."]}, merge_state)
+    # Dec 6, 2026: the report's detail documents are saved BEFORE the main documents that name them (pre_writes.json,
+    # its own step in the weekly prompt), so no reader ever finds strategy/backtest listing a document not yet saved.
+    pre = []
     for d in bt_details:   # new documents every week (a fresh id), so they need no version
         fp = out / "docs" / "strategy" / f"{d['id']}.json"
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(json.dumps(d, default=str))
-        rw.append({"op": "set", "collection": "strategy", "doc_id": d["id"], "file_path": str(fp.resolve())})
+        pre.append({"op": "set", "collection": "strategy", "doc_id": d["id"], "file_path": str(fp.resolve())})
+    (out / "pre_writes.json").write_text(json.dumps([pre[i:i + 45] for i in range(0, len(pre), 45)], indent=1))
+    # re-tested research ideas: new (create-only) result documents
+    rw = []
     for d in research_docs:
         fp = out / "docs" / "research_results" / f"{d['id']}.json"
         fp.parent.mkdir(parents=True, exist_ok=True)
@@ -1616,8 +1634,7 @@ def run_topups(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=
         changes.append(_all_weather_line(pc, P))
     P["version"] = int(time.time())
     P["updated"] = now.isoformat(timespec="seconds")
-    (out / "doc_params.json").write_text(json.dumps({"params": P, "updated_at": now.isoformat(timespec="seconds"),
-                                                     "changelog_entry": changes}, default=str))
+    _save_params_doc(out, {"params": P, "updated_at": now.isoformat(timespec="seconds"), "changelog_entry": changes}, state_dir)
     (out / "topups_report.json").write_text(json.dumps({"before": old, "after": res, "changes": changes}, indent=1, default=str))
     return {"changes": changes, "topup_floor": res.get("topup_floor"), "topup_pwin": res.get("topup_pwin"),
             "win_rate": res.get("oos_topup_win_rate"), "trades": res.get("oos_topup_trades"),
@@ -1791,7 +1808,9 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
     state = load_state(state_dir)
     pdoc = None
     if params_path and pathlib.Path(params_path).exists():
-        pdoc = json.loads(pathlib.Path(params_path).read_text())
+        from . import bigdoc as BD   # Dec 6, 2026: a doc_params.json may be a main document saved against detail documents
+        pdoc = BD.read_params_file(json.loads(pathlib.Path(params_path).read_text()),
+                                   BD.saved_params(load_collection(state_dir, "strategy"))[1])
         P = S.params_with_defaults(pdoc.get("params") or pdoc)
     else:
         P = load_params(state, None)
@@ -1946,14 +1965,17 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
         tgt["tiers"] = block
         if isinstance(pdoc.get("changelog_entry"), list):
             pdoc["changelog_entry"].append(line)
-        pathlib.Path(params_path).write_text(json.dumps(pdoc, default=str))
+        if pathlib.Path(params_path).name == "doc_params.json":   # saved as it will be written (whole, or against details)
+            _save_params_doc(pathlib.Path(params_path).parent, pdoc, state_dir)
+        else:
+            pathlib.Path(params_path).write_text(json.dumps(pdoc, default=str))
     else:  # run on its own: the live params with the block added, ready to save as strategy/params
         live_doc = state.get("params_doc") or {}
         base = copy.deepcopy(live_doc.get("params") or live_doc)
         if base:
             base["tiers"] = block
             base["version"], base["updated"] = int(time.time()), stamp
-            (out / "doc_params.json").write_text(json.dumps({"params": base, "updated_at": stamp, "changelog_entry": [line]}, default=str))
+            _save_params_doc(out, {"params": base, "updated_at": stamp, "changelog_entry": [line]}, state_dir)
     return {"status": block["ext"]["status"], "size_mult": block["ext"].get("size_mult"),
             "pwin_add": block["ext"].get("pwin_add", 0.0), "changed": bool(changed),
             "reason": block["ext"]["reason"], "changelog": line}
@@ -2454,8 +2476,7 @@ def run_promote(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now
         return done("No candidate passed the promotion check today: " + "; ".join(why_not(c) for c in report["candidates"]) + ".")
     P_new["version"] = int(time.time())
     P_new["updated"] = now.isoformat(timespec="seconds")
-    (out / "doc_params.json").write_text(json.dumps({"params": P_new, "updated_at": now.isoformat(timespec="seconds"),
-                                                     "changelog_entry": changes}, default=str))
+    _save_params_doc(out, {"params": P_new, "updated_at": now.isoformat(timespec="seconds"), "changelog_entry": changes}, state_dir)
     from . import bigdoc as BD
     bt_, bt_head, bt_det = BD.load(load_collection(state_dir, "strategy"), "backtest")
     if bt_ and isinstance(bt_.get("strategies"), dict):  # the same document with the new cards added
@@ -2558,6 +2579,41 @@ def pick_scorecard_line(sc: dict, min_n: int = 10) -> str | None:
     elif f.get("n", 0) >= 30 and o.get("n", 0) >= 30 and f["win_rate"] < o["win_rate"] - 0.05 and f["avg_ret"] < o["avg_ret"]:
         tail = " The top picks are behind the optional ones on both counts: the ranking rule is up for review."
     return "Selection check (every sent setup, graded as if placed): " + "; ".join(bits) + "." + tail
+
+
+def _review_params_writes(out, writes, state_dir, state, P, changes, now, journal, jid) -> None:
+    """The daily review's strategy/params write (into `writes`, its one chunk). Dec 6, 2026: past bigdoc.PARAMS_SPLIT_AT
+    the parameters are re-based: new detail documents first and the main document, all in this chunk."""
+    from .scan import _write
+    from . import bigdoc as BD
+    saved_head, _saved_docs = BD.saved_params(load_collection(state_dir, "strategy"))
+    rebase_due = (bool(saved_head) and not ((saved_head.get("params") or {}).get("detail_docs"))
+                  and BD._b(saved_head) > BD.PARAMS_SPLIT_AT)        # saved whole and grown past the line, unchanged today
+    if changes or rebase_due:
+        if changes:
+            P["version"] = int(time.time())
+            P["updated"] = now.isoformat(timespec="seconds")
+            doc = {"params": P, "updated_at": now.isoformat(timespec="seconds"),
+                   "changelog_entry": changes}
+        else:
+            doc = copy.deepcopy(state.get("params_doc") or {})
+        # Dec 6, 2026: past bigdoc.PARAMS_SPLIT_AT the review re-bases the parameters: new detail documents and the main
+        # document in this one chunk (all or nothing), and the detail documents copied into the state folder so the same
+        # run's promotion check (which refreshes only strategy/params) finds them.
+        head, details = BD.rebase_params(doc, BD.params_detail_id(now))
+        for d in details:
+            _write(out, writes, "set", "strategy", d["id"], d)     # new documents (a fresh id): no version
+            sp = pathlib.Path(state_dir) / "strategy" / f"{d['id']}.json"
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(json.dumps(d, default=str))
+        if details:
+            journal.setdefault("notes_engine", []).append(
+                f"strategy/params re-based: {BD._b(doc):,} bytes whole, saved as a {BD._b(head):,}-byte main document and "
+                f"{len(details)} detail document{'s' if len(details) != 1 else ''} ({', '.join(d['id'] for d in details)}).")
+            (out / "docs" / "journal" / f"{jid}.json").write_text(json.dumps(journal, default=str))   # the saved entry says so too
+        # existing doc: the session reads strategy/params first and fills in if_version
+        _write(out, writes, "set", "strategy", "params", head)
+        writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
 
 
 def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
@@ -2957,14 +3013,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     jid = now.strftime("%Y-%m-%d-%H%M")
     journal["id"] = jid
     _write(out, writes, "set", "journal", jid, journal)
-    if changes:
-        P["version"] = int(time.time())
-        P["updated"] = now.isoformat(timespec="seconds")
-        doc = {"params": P, "updated_at": now.isoformat(timespec="seconds"),
-               "changelog_entry": changes}
-        # existing doc: the session reads strategy/params first and fills in if_version
-        _write(out, writes, "set", "strategy", "params", doc)
-        writes[-1]["if_version"] = "VERSION_OF_strategy/params (get it first; omit only if the doc does not exist)"
+    _review_params_writes(out, writes, state_dir, state, P, changes, now, journal, jid)
     for did, doc in ((("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ())
                      + ((("weakspots", ws_doc),) if ws_doc else ()) + ((("account", acct_doc),) if acct_doc else ())
                      + ((("timing", timing_doc),) if timing_doc else ())):

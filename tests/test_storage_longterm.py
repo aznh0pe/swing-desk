@@ -319,11 +319,14 @@ def test_the_promotion_check_saves_only_what_differs_from_the_saved_detail_docum
 def test_readers_and_writers_of_the_report_go_through_the_split():
     src = (ROOT / "engine" / "calibrate.py").read_text()
     assert 'bt_doc, bt_details = BD.split(bt_doc, "backtest_detail_" + cal.now_pt().strftime("%Y%m%d-%H%M"))' in src
-    assert 'rw.append({"op": "set", "collection": "strategy", "doc_id": d["id"], "file_path": str(fp.resolve())})' in src
+    assert 'pre.append({"op": "set", "collection": "strategy", "doc_id": d["id"], "file_path": str(fp.resolve())})' in src
+    assert '(out / "pre_writes.json").write_text(' in src                     # Dec 6, 2026: saved before the main documents
     assert 'BD.load(load_collection(state_dir, "strategy"), "backtest")' in src and "BD.resplit(bt_, bt_head, bt_det)" in src
     assert 'BD.load(state.get("strategy") or {}, "backtest")[0]' in src
     weekly = (ROOT / "ops" / "generated" / "weekly.md").read_text()
-    assert "if $W/bt/research_writes.json lists any writes, send them (new documents, no if_version)" in weekly   # the detail documents' way in
+    assert "if $W/bt/research_writes.json lists any writes, send them (new documents, no if_version)" in weekly   # research results
+    pre = weekly.index("first, if $W/bt/pre_writes.json lists any writes, send them before anything else")
+    assert pre < weekly.index('Then one ArtifactData "batch" with two "set" entries: collection strategy doc_id params')  # details first
 
 
 def test_housekeeping_deletes_detail_documents_no_report_points_to(tmp_path):
