@@ -58,7 +58,7 @@ TASKS = {
     "docs": {"list": ["docs"], "digests": True},
     # Dec 4, 2026 (the owner: everything that needs him goes to the Swing Desk chat): the attention digest reads the last
     # two days of runs, two weeks of alerts, the receipts and four small learning documents (engine/attention.py)
-    "attention": {"list": ["config", "runs"], "alerts_days": 14, "scans_days": 2, "journal_days": 2,
+    "attention": {"list": ["config", "runs"], "alerts_days": 14, "scans_days": 2, "journal_days": 4,
                   "get": [("learning", "account"), ("learning", "weakspots"), ("learning", "questions"), ("learning", "review_log")]},
 }
 

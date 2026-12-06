@@ -242,7 +242,7 @@ def test_the_attention_export_reads_only_small_pieces_and_the_chat_runs_it_twice
     text = "\n".join(calls)
     assert '"collection" "alerts"' not in text and 'collection "alerts", query {"where": [["created_at", ">=", "2026-11-20"]]' in text
     assert 'collection "scans", query {"where": [["started_at", ">=", "2026-12-02"]]' in text
-    assert 'collection "journal", query {"where": [["date", ">=", "2026-12-02"]]' in text
+    assert 'collection "journal", query {"where": [["date", ">=", "2026-11-30"]]' in text   # 4 days: a long weekend's Monday finds Friday
     for did in ("account", "weakspots", "questions", "review_log"):
         assert f'collection "learning", doc_id "{did}"' in text
     assert 'collection "learning", query' not in text and marker["windows"]["alerts"]["since"] == "2026-11-20"
@@ -282,3 +282,48 @@ def test_fixes_are_one_short_line_each_and_the_first_summary_skips_old_ones(tmp_
     assert fixed == ["- Pre-market scan, Fri Dec 4 5:18 AM: The run had already handled it and the results were complete. (2 problems)",
                      "- Chat run chat-20261204-notes: Routine setup, not a problem."]
     assert not any("Old note" in f["issue"] for f in d["fixed"])
+
+
+SAT_EVE = dt.datetime(2026, 12, 5, 18, 13, tzinfo=cal.PT)
+
+
+def test_long_lines_end_at_a_sentence_and_the_weekly_verdict_is_kept(tmp_path):
+    """Dec 5, 2026: the evening summary cut the weekly change line at 500 characters, mid-word ("the daily prom"),
+    and dropped its verdict ("The live setup stays")."""
+    st = tmp_path / "st"
+    verdict = "The live setup stays (Saturday's run tries again next week; the daily promotion check can still promote a research idea)."
+    long_change = ("Weekly recalibration ran on fresh data, but its setup did not beat the live one when the desk was replayed on "
+                   "2022-now signals with each: A+ win rate 81.4% live vs 78.8%; win rate of every setup sent 80.2% live vs 78.2%; "
+                   "win rate of every setup sent, 2024-now 83.0% live vs 81.1%; weeks reaching the weekly minimum 96.5% live vs "
+                   "82.1%; simulated account growth a year 43.8% live vs 23.4%; worst drawdown -8.2% live vs -17.4%. " + verdict)
+    _w(st, "journal", "2026-12-05-weekly", date="2026-12-05", started_at="2026-12-05T10:14:00-08:00", changes=[long_change])
+    d = A.collect(st, SAT_EVE)
+    line = next(t for t in d["today"] if t.startswith("Changes (weekly recalibration): "))
+    assert verdict in line and line.endswith(verdict)
+    many = long_change + " " + " ".join(f"Extra sentence number {i} with a few more words in it." for i in range(40))
+    cut = A._clip(many, 900)
+    assert len(cut) <= 902 and cut.endswith(". \u2026") and verdict in cut
+    assert A._clip("one two three four five six seven eight nine ten", 20) == "one two three four \u2026"
+    assert A._clip("short line", 900) == "short line"
+
+
+def test_a_day_without_a_review_still_gets_the_23_5_update(tmp_path):
+    """The owner (Dec 4, 2026) asked for a daily 23/5 update in the evening summary. On a weekend or a holiday no review
+    runs, so the summary carries the latest review's reading, dated; a problem it named was already reported that day."""
+    st = tmp_path / "st"
+    _w(st, "journal", "2026-12-04-1514", date="2026-12-04", started_at="2026-12-04T15:14:00-08:00",
+       overnight_watch={"timing": {"lines": ["Before the night session (it opens Sun Dec 6, 9 PM ET): 1,560 of 2,173 traded in the pre-market.",
+                                             "The price feed missed a session. Tell Claude in the Swing Desk chat."]}})
+    d = A.collect(st, SAT_EVE)
+    assert d["watch_23_5"][0] == ("No daily review today (it runs on trading days); the latest reading, from the Fri Dec 4 review:")
+    assert d["watch_23_5"][1].startswith("Before the night session") and len(d["watch_23_5"]) == 3
+    assert not any("Tell Claude" in p.get("text", "") for p in d["problems"])
+    assert "**23/5 trading watch**" in d["summary_md"] and "- No daily review today" in d["summary_md"]
+    # on a day with a review, its own reading is used: an older one is never carried over it (a review without
+    # a reading is a problem from the first night session on: tests/test_timing_study.py)
+    st2 = tmp_path / "st2"
+    _w(st2, "journal", "2026-12-04-1514", date="2026-12-04", started_at="2026-12-04T15:14:00-08:00")
+    _w(st2, "journal", "2026-12-03-1514", date="2026-12-03", started_at="2026-12-03T15:14:00-08:00",
+       overnight_watch={"timing": {"lines": ["Thursday's reading."]}})
+    d2 = A.collect(st2, FRI_EVE)
+    assert d2["watch_23_5"] == []

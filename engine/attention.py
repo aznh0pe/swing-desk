@@ -97,6 +97,20 @@ def _day(d) -> str:
     return f"{d.strftime('%a')} {d.strftime('%b')} {d.day}"
 
 
+def _clip(text, n: int) -> str:
+    """The text cut to about n characters at the end of a sentence (or else a word), marked with an ellipsis. Dec 5,
+    2026: a cut at a fixed length ended the weekly change line mid-word ("the daily prom") and dropped its verdict."""
+    t = " ".join(str(text).split())
+    if len(t) <= n:
+        return t
+    head = t[:n + 1]
+    ends = [m.end() for m in re.finditer(r"[.!?][)\"]?(?=\s)", head) if m.end() >= n // 2]
+    if ends:
+        return head[:ends[-1]] + " …"
+    cut = head.rfind(" ")
+    return (head[:cut] if cut >= n // 2 else t[:n]).rstrip(" ,;:") + " …"
+
+
 def _key(*parts) -> str:
     return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:12]
 
@@ -435,33 +449,46 @@ def today_lines(account: dict, weakspots: dict, journal: list, alerts: list, sin
             continue
         pr = str(j.get("promotion") or "").strip()
         if pr and not re.match(r"^(no|nothing|none)\b", pr, re.I):
-            out.append(f"Promotion check: {pr[:300]}")
+            out.append(f"Promotion check: {_clip(pr, 400)}")
         ch = [str(c) for c in (j.get("changes") or []) if str(c).strip()]
         if ch:
             out.append(f"Changes ({'weekly recalibration' if _journal_kind(j) == 'weekly' else 'daily review'}): "
-                       + " ".join(ch[:3])[:500])
+                       + _clip(" ".join(ch[:3]), 900))
     for k, it in ((weakspots or {}).get("items") or {}).items():
         acts = [a for a in it.get("actions") or [] if str(a.get("at", ""))[:10] == now.date().isoformat()]
         if acts:
-            out.append(f"Weak spot worked on today, {it.get('title')}: {str(acts[-1].get('text'))[:300]} "
+            out.append(f"Weak spot worked on today, {it.get('title')}: {_clip(acts[-1].get('text'), 400)} "
                        f"({acts[-1].get('status') or it.get('status')}, re-check {it.get('recheck')}).")
     return out
+
+
+def _watch_of(j) -> list:
+    ow = j.get("overnight_watch") or {}
+    return [str(x) for x in ((ow.get("timing") or {}).get("lines") or ([ow["line"]] if ow.get("line") else []))]
 
 
 def watch_lines(journal: list, now: dt.datetime) -> tuple[list, bool]:
     """The 23/5 trading watch for the evening summary (the owner, Dec 4, 2026: "provide daily updates during the
     summary piece of what you're learning and finding so far and if any calibration you're planning to make"): the
     lines today's daily review wrote (journal overnight_watch.timing, engine/sessions.py). Returns (lines, whether
-    a daily review ran today)."""
+    a daily review ran today). Dec 5, 2026: a day without a review (a weekend or a holiday) still gets its daily
+    update: the latest review's reading, dated, under a line that says so."""
     day = now.date().isoformat()
-    js = sorted((j for j in journal if str(j.get("date")) == day and _journal_kind(j) == "daily"),
-                key=lambda x: str(x.get("id")), reverse=True)
+    daily = sorted((j for j in journal if _journal_kind(j) == "daily" and str(j.get("date") or "") <= day),
+                   key=lambda x: (str(x.get("date")), str(x.get("id"))), reverse=True)
+    js = [j for j in daily if str(j.get("date")) == day]
     for j in js:
-        ow = j.get("overnight_watch") or {}
-        ln = (ow.get("timing") or {}).get("lines") or ([ow["line"]] if ow.get("line") else [])
+        ln = _watch_of(j)
         if ln:
-            return [str(x) for x in ln], True
-    return [], bool(js)
+            return ln, True
+    if js:
+        return [], True
+    for j in daily:
+        ln = _watch_of(j)
+        if ln:
+            return [f"No daily review today (it runs on trading days); the latest reading, from the {_day(j.get('date'))} "
+                    "review:"] + ln, False
+    return [], False
 
 
 # ----------------------------------------------------------------------------- the digest
@@ -482,7 +509,7 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
     runs = run_states(scans, journal, day, now)
     opn, fixed = run_problems(scans, journal, receipts)
     watch, reviewed = watch_lines(journal, now)
-    for x in watch:                      # a reading that could not be made says so for the chat to fix
+    for x in (watch if reviewed else []):   # today's reading that could not be made says so for the chat to fix
         if "Tell Claude in the Swing Desk chat" in x:
             opn.append({"key": _key("watch23", day, x[:80]), "run": "Daily learning review", "doc": None, "text": x})
     if reviewed and not watch and day >= cal.NIGHT_SESSION_FIRST_DAY:
