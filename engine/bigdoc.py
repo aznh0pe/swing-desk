@@ -152,7 +152,7 @@ def load_params(collection: dict) -> tuple[dict | None, list]:
 # it fits under PARAMS_WHOLE_MAX (that undoes a split until the next review), else a main document against the saved
 # detail documents, else nothing, with a clear run problem. Every split is checked to read back to the same parameters
 # before it is offered for saving.
-PARAMS_SPLIT_AT = 10 ** 12      # set to 200_000 once the live rehearsal has passed (see the Operations doc, Dec 6)
+PARAMS_SPLIT_AT = 200_000       # Dec 6, 2026: set after the live rehearsal passed (runs/chat-20261206-paramsplit)
 PARAMS_WHOLE_MAX = 245_000      # the most a main-document-only writer saves whole (the database's limit is 256 KB)
 
 

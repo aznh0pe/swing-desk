@@ -38,7 +38,7 @@ def _state(tmp_path, head, details=()):
 
 def test_a_rebase_splits_past_the_line_keeps_strategies_and_tiers_in_place_and_reads_back_whole():
     doc = _doc()
-    whole, none = BD.rebase_params(doc, "params_detail_20261207-1514")          # the line is not yet set where it can trigger
+    whole, none = BD.rebase_params(doc, "params_detail_20261207-1514", at=250_000)   # under the line: saved whole
     assert none == [] and whole == doc
     head, details = BD.rebase_params(doc, BD.params_detail_id(NOW), at=50_000)
     assert details and details[0]["id"] == "params_detail_20261207-1514" and all(d["of"] == "params" for d in details)
@@ -109,6 +109,7 @@ def test_the_review_rebases_a_grown_document_even_without_changes_and_leaves_a_s
     out = tmp_path / "out"
     (out / "docs" / "journal").mkdir(parents=True)
     writes = []
+    monkeypatch.setattr(BD, "PARAMS_SPLIT_AT", 250_000)
     CB._review_params_writes(out, writes, st, state, {}, [], NOW, {}, "j")
     assert writes == []                                                            # nothing changed, under the line
     monkeypatch.setattr(BD, "PARAMS_SPLIT_AT", 50_000)
@@ -144,4 +145,5 @@ def test_every_main_document_writer_goes_through_the_save_helper():
     assert src.count("_save_params_doc(") == 6                                     # the definition and five writers
     assert "BD.read_params_file(json.loads(pathlib.Path(params_path).read_text())," in src
     assert "_review_params_writes(out, writes, state_dir, state, P, changes, now, journal, jid)" in src
-    assert BD.PARAMS_SPLIT_AT == 10 ** 12 or BD.PARAMS_SPLIT_AT <= BD.PARAMS_WHOLE_MAX - 30_000
+    assert BD.PARAMS_SPLIT_AT == 200_000 and BD.PARAMS_SPLIT_AT <= BD.PARAMS_WHOLE_MAX - 30_000   # live since the Dec 6 rehearsal
+    assert BD.HEAD_BUDGET < BD.PARAMS_SPLIT_AT                                     # a split always leaves room to grow
