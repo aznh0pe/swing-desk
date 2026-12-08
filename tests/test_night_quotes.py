@@ -206,10 +206,45 @@ def test_each_night_snapshot_asks_nasdaq_about_the_probe_tickers_without_failing
     assert p["AAPL"]["marketStatus"] == "Overnight" and p["AAPL"]["time"].endswith("9:12 PM ET")
     assert "error" in p["TSLA"] and p["_watchlist"]["rows"] == 1
     assert any("assetclass=etf" in u for u, _ in calls if "/SPY/" in u)
+
+
+
+def test_the_night_is_read_from_nasdaq_in_batches_and_yahoo_only_fills_what_nasdaq_lacks(tmp_path, monkeypatch):
+    """Dec 8, 2026, 1:03 AM ET: Nasdaq's quote service carried the night ("Global Trading Session"; its watchlist
+    call answers for several tickers with an ISO last-trade time). Every ticker is read from it in batches."""
+    class R:
+        def __init__(self, code, js):
+            self.status_code, self._js = code, js
+
+        def json(self):
+            return self._js
+
+    monkeypatch.setattr(F, "NASDAQ_BATCH", 2)
+    monkeypatch.setattr(F.time, "sleep", lambda s: None)
+    calls = []
+
+    def get(url, params=None):
+        syms = [v for _, v in params]
+        calls.append(syms)
+        if "zzz|stocks" in syms:
+            return R(503, {})
+        rows = {"aapl|stocks": {"symbol": "AAPL", "lastSalePrice": "$348.34",
+                                "lastTradeTimestampDateTime": "2026-12-08T01:03:59.6172925-05:00"},
+                "brk.b|stocks": {"symbol": "BRK.B", "lastSalePrice": "$1,012.50",
+                                 "lastTradeTimestampDateTime": "2026-12-07T22:15:00-05:00"},
+                "spy|etf": {"symbol": "SPY", "lastSalePrice": "$723.65",
+                            "lastTradeTimestampDateTime": "2026-12-07T19:59:00-05:00"}}   # after hours: not night
+        return R(200, {"data": [rows[s] for s in syms if s in rows]})
+    yahoo = lambda syms: {"quoteResponse": {"result": [
+        {"symbol": "MSFT", "postMarketPrice": 400.5, "postMarketTime": _epoch("2026-12-07T23:30:00")},
+        {"symbol": "AAPL", "postMarketPrice": 1.0, "postMarketTime": _epoch("2026-12-07T23:30:00")}]}}
     meta = {}
-    reply = lambda syms: {"quoteResponse": {"result": []}}
-    F.mode_night(tmp_path, ["AAPL"], meta, dt.datetime(2026, 12, 7, 21, 14, tzinfo=ET), quote_json=reply, nasdaq_get_fn=get)
-    assert meta["night_nasdaq_probe"]["AAPL"]["marketStatus"] == "Overnight"
-    meta = {}
-    F.mode_night(tmp_path, ["AAPL"], meta, dt.datetime(2026, 12, 7, 21, 14, tzinfo=ET), quote_json=reply)
-    assert meta["night_nasdaq_probe"] == {}                      # a test's stand-in quotes never reach the network
+    F.mode_night(tmp_path, ["AAPL", "BRK-B", "SPY", "MSFT", "ZZZ"], meta, _et("2026-12-08T01:05:00"),
+                 quote_json=yahoo, nasdaq_get_fn=get, kinds={"SPY": "etf"})
+    assert calls[0] == ["aapl|stocks", "brk.b|stocks"] and ["spy|etf", "msft|stocks"] in calls
+    snaps = pd.read_csv(tmp_path / "night" / "night_2026-12-08.csv.gz")
+    got = {r.ticker: r.price for r in snaps.itertuples()}
+    assert got == {"AAPL": 348.34, "BRK-B": 1012.5, "MSFT": 400.5}          # Nasdaq's AAPL, not Yahoo's
+    assert meta["night_nasdaq_trades"] == 2 and meta["night_nasdaq_failed"] == 1 and meta["night_tickers"] == 3
+    assert meta["night_rows"] == 3 and "Nasdaq" in meta["night_source"]
+    assert any("Nasdaq batch" in e for e in F.errors)

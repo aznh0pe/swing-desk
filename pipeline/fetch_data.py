@@ -629,9 +629,8 @@ def night_probe_of(q: dict) -> dict:
 
 
 # Dec 7, 2026, 9:14 PM ET: Yahoo's quotes carry no night trade at all (AAPL, NVDA, TSLA, SPY and QQQ: marketState
-# POSTPOST, last after-hours trade 7:58-7:59 PM ET, nothing later). Nasdaq runs a night session itself, so each
-# snapshot also asks Nasdaq's public quote service about NIGHT_PROBE (a handful of requests, browser-like) and keeps
-# what it says in meta night_nasdaq_probe, to see whether it carries the night before the capture is built on it.
+# POSTPOST, last after-hours trade 7:58-7:59 PM ET, nothing later). Nasdaq runs a night session itself; nasdaq_probe
+# asks its public quote service about NIGHT_PROBE (per ticker and one watchlist call, browser-like) for the chat.
 NASDAQ_INFO = "https://api.nasdaq.com/api/quote/{sym}/info?assetclass={cls}"
 NASDAQ_WATCH = "https://api.nasdaq.com/api/quote/watchlist"
 NASDAQ_HEADERS = {"Accept": "application/json, text/plain, */*", "Origin": "https://www.nasdaq.com",
@@ -670,6 +669,56 @@ def nasdaq_probe(get=None) -> dict:
     except Exception as e:
         out["_watchlist"] = {"error": repr(e)[:160]}
     return out
+
+
+# Dec 8, 2026, 1:03 AM ET: Nasdaq's quote service does carry the night ("Global Trading Session": AAPL, NVDA, TSLA,
+# SPY and QQQ last traded at 1:03 AM ET; its watchlist call answers for several tickers at once with
+# lastTradeTimestampDateTime, an ISO time with its offset). So the capture reads every ticker from it in batches of
+# NASDAQ_BATCH each half hour; Yahoo's quotes stay as a second reader in case they start carrying the night.
+NASDAQ_BATCH = 40
+
+
+def nasdaq_symbol(ticker: str, kind: str | None) -> str:
+    return f"{str(ticker).replace('-', '.').lower()}|{'etf' if kind == 'etf' else 'stocks'}"
+
+
+def _money(x) -> float | None:
+    try:
+        return float(str(x).replace("$", "").replace(",", "").strip())
+    except Exception:
+        return None
+
+
+def nasdaq_night_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, back: dict | None = None) -> list[dict]:
+    """A watchlist reply -> one row per ticker whose last trade falls in td's night session. back maps Nasdaq's
+    symbol (upper case) to our ticker."""
+    start, end = night_window(td)
+    data = (js or {}).get("data") or []
+    rows = []
+    for d in data if isinstance(data, list) else []:
+        sym = str((d or {}).get("symbol") or "").upper()
+        price = _money(d.get("lastSalePrice"))
+        t = d.get("lastTradeTimestampDateTime")
+        if not sym or not price or price <= 0 or not t:
+            continue
+        try:
+            ts = pd.Timestamp(str(t))
+            ts = (ts if ts.tzinfo else ts.tz_localize(ET)).tz_convert(ET).tz_localize(None).floor("s")
+        except Exception:
+            continue
+        if not (start <= ts.to_pydatetime() < end):
+            continue
+        rows.append({"ticker": (back or {}).get(sym, sym.replace(".", "-")), "trade_et": ts.isoformat(),
+                     "price": round(price, 4), "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M")})
+    return rows
+
+
+def nasdaq_watchlist(symbols: list[str], get=None) -> dict:
+    get = get or nasdaq_get
+    r = get(NASDAQ_WATCH, params=[("symbol", s) for s in symbols])
+    if r.status_code != 200:
+        raise RuntimeError(f"Nasdaq watchlist HTTP {r.status_code}")
+    return r.json()
 
 
 def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: set | None = None,
@@ -741,7 +790,7 @@ def night_session_rows(out: pathlib.Path) -> pd.DataFrame:
 
 
 def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime, quote_json=None,
-               nasdaq_get_fn=None):
+               nasdaq_get_fn=None, kinds: dict | None = None):
     """One snapshot of every ticker's overnight trade (see above). quote_json(symbols) -> reply: the tests' stand-in."""
     td = night_trade_date(now_et)
     if td is None:
@@ -772,10 +821,30 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
         n_quotes += len((((js or {}).get("quoteResponse") or {}).get("result")) or [])
         rows += night_quote_rows(js, td, snap, seen, hits, probe)
         time.sleep(0.5)
-    try:
-        meta["night_nasdaq_probe"] = nasdaq_probe(nasdaq_get_fn) if nasdaq_get_fn or quote_json_given is False else {}
-    except Exception as e:
-        meta["night_nasdaq_probe"] = {"error": repr(e)[:160]}
+    n_rows, n_failed, n_answered = [], 0, 0
+    if nasdaq_get_fn or quote_json_given is False:          # a test's stand-in quotes never reach the network
+        kinds = kinds or {}
+        back = {}
+        for t in syms:
+            back[str(t).replace("-", ".").upper()] = t
+        for i in range(0, len(syms), NASDAQ_BATCH):
+            batch, js = syms[i:i + NASDAQ_BATCH], None
+            for attempt in range(2):
+                try:
+                    js = nasdaq_watchlist([nasdaq_symbol(t, kinds.get(t)) for t in batch], nasdaq_get_fn)
+                    break
+                except Exception as e:
+                    errors.append(f"night Nasdaq batch {i}: {e!r}"[:160])
+                    time.sleep(5 * (attempt + 1))
+            if js is None:
+                n_failed += len(batch)
+                continue
+            data = (js or {}).get("data")
+            n_answered += len(data) if isinstance(data, list) else 0
+            n_rows += nasdaq_night_rows(js, td, snap, back)
+            time.sleep(0.5)
+    have = {r["ticker"] for r in n_rows}
+    rows = n_rows + [r for r in rows if r["ticker"] not in have]     # Nasdaq first; Yahoo only where Nasdaq had none
     d = out / NIGHT_DIR
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"night_{td.isoformat()}.csv.gz"
@@ -793,7 +862,9 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
                  "night_trades_now": len(rows), "night_tickers": int(snaps["ticker"].nunique()) if len(snaps) else 0,
                  "night_rows": int(len(night)), "night_quotes_failed": failed, "night_fields": sorted(seen)[:12],
                  "night_quotes": n_quotes, "night_hits": hits, "night_probe": probe,
-                 "night_source": "Yahoo quotes (any extended-session price whose time is in the night), one snapshot a half hour"})
+                 "night_nasdaq_answered": n_answered, "night_nasdaq_failed": n_failed, "night_nasdaq_trades": len(n_rows),
+                 "night_source": ("Nasdaq quote service (watchlist, last trade time and price), one snapshot a half "
+                                  "hour; Yahoo quotes where Nasdaq has none")})
     log(f"night ({td}): {len(rows)} tickers with a night trade now, {meta['night_tickers']} so far, {failed} failed")
 
 
@@ -1000,7 +1071,8 @@ def main():
         # universe rebuild, no freshness stamp (the pre-market check reads generated_utc) and no day errors.
         items = prev_u.get("items") or U.build(uni_p, mode=umode, today=today, daily_path=out / "daily.csv.gz")
         try:
-            mode_night(out, [i["ticker"] for i in items], meta, now_et)
+            mode_night(out, [i["ticker"] for i in items], meta, now_et,
+                       kinds={i["ticker"]: i.get("type") for i in items})
         except Exception as e:
             errors.append(f"night crashed: {e!r}"[:300])
             traceback.print_exc()
