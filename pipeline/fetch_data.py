@@ -598,8 +598,40 @@ def night_window(td: dt.date) -> tuple[dt.datetime, dt.datetime]:
     return (dt.datetime.combine(td - dt.timedelta(days=1), dt.time(21, 0)), dt.datetime.combine(td, dt.time(4, 0)))
 
 
-def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: set | None = None) -> list[dict]:
-    """A batch quote reply -> one row per ticker whose last overnight trade falls in td's night session."""
+# Dec 7, 2026 (9:04 PM ET, the first snapshot): no Yahoo quote carried an "overnight" field. Yahoo's quotes have a
+# unified extendedMarket* pair for the current extended session besides preMarket*, postMarket* and regularMarket*,
+# so every one of these pairs is read and a trade counts when its time falls inside the night window (post-market
+# ends at 8 PM ET and the pre-market starts at 4 AM, so only a night trade can have such a time). Which pair carried
+# it is counted (meta night_hits), and NIGHT_PROBE's quotes are kept as read (meta night_probe) so the chat can see
+# what the source carries.
+NIGHT_KEY_PAIRS = (("overnightMarketPrice", "overnightMarketTime"), ("extendedMarketPrice", "extendedMarketTime"),
+                   ("postMarketPrice", "postMarketTime"), ("preMarketPrice", "preMarketTime"),
+                   ("regularMarketPrice", "regularMarketTime"))
+NIGHT_PROBE = ("AAPL", "NVDA", "TSLA", "SPY", "QQQ")
+
+
+def _quote_ts(t) -> pd.Timestamp:
+    ts = pd.Timestamp(int(t), unit="s", tz="UTC") if isinstance(t, (int, float)) else pd.Timestamp(t)
+    return (ts if ts.tzinfo else ts.tz_localize("UTC")).tz_convert(ET).tz_localize(None)
+
+
+def night_probe_of(q: dict) -> dict:
+    """One quote's market state and every price/time pair it has, times in ET: what the source carries."""
+    out = {"marketState": q.get("marketState")}
+    for pk, tk in NIGHT_KEY_PAIRS + tuple((k, k[:-5] + "Time") for k in q if "overnight" in str(k).lower()
+                                          and str(k).endswith("Price")):
+        if tk in q:
+            try:
+                out[tk] = f"{_quote_ts(q[tk]).isoformat(timespec='minutes')} {q.get(pk)}"
+            except Exception:
+                out[tk] = str(q.get(tk))[:40]
+    return out
+
+
+def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: set | None = None,
+                     hits: dict | None = None, probe: dict | None = None) -> list[dict]:
+    """A batch quote reply -> one row per ticker whose latest trade on any extended-session field falls in td's
+    night session."""
     start, end = night_window(td)
     res = (((js or {}).get("quoteResponse") or {}).get("result")) or []
     rows = []
@@ -607,20 +639,26 @@ def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: s
         keys = [k for k in q if "overnight" in str(k).lower()]
         if seen is not None:
             seen.update(keys)
-        pk = "overnightMarketPrice" if "overnightMarketPrice" in q else next((k for k in keys if k.lower().endswith("price")), None)
-        tk = "overnightMarketTime" if "overnightMarketTime" in q else next((k for k in keys if k.lower().endswith("time")), None)
         sym = q.get("symbol")
-        if not sym or pk is None or tk is None:
+        if probe is not None and sym in NIGHT_PROBE:
+            probe[str(sym)] = night_probe_of(q)
+        pairs = list(NIGHT_KEY_PAIRS) + [(pk, tk) for pk in keys if pk.lower().endswith("price")
+                                         for tk in keys if tk.lower().endswith("time")]
+        best = None
+        for pk, tk in pairs:
+            if pk not in q or tk not in q:
+                continue
+            try:
+                price, ts = float(q[pk]), _quote_ts(q[tk])
+            except Exception:
+                continue
+            if price > 0 and start <= ts.to_pydatetime() < end and (best is None or ts > best[1]):
+                best = (price, ts, tk)
+        if not sym or best is None:
             continue
-        try:
-            price, t = float(q[pk]), q[tk]
-            ts = pd.Timestamp(int(t), unit="s", tz="UTC") if isinstance(t, (int, float)) else pd.Timestamp(t)
-            ts = (ts if ts.tzinfo else ts.tz_localize("UTC")).tz_convert(ET).tz_localize(None)
-        except Exception:
-            continue
-        if not price > 0 or not (start <= ts.to_pydatetime() < end):
-            continue
-        rows.append({"ticker": str(sym), "trade_et": ts.isoformat(), "price": round(price, 4),
+        if hits is not None:
+            hits[best[2]] = hits.get(best[2], 0) + 1
+        rows.append({"ticker": str(sym), "trade_et": best[1].isoformat(), "price": round(best[0], 4),
                      "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M")})
     return rows
 
@@ -672,7 +710,7 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
             return yd.get_raw_json(QUOTE_URL, params={"symbols": ",".join(symbols), "formatted": "false"}, timeout=30)
     snap = now_et.replace(tzinfo=None)
     syms = [t for t in tickers if not str(t).startswith("^")]
-    rows, seen, failed = [], set(), 0
+    rows, seen, failed, hits, probe, n_quotes = [], set(), 0, {}, {}, 0
     for i in range(0, len(syms), NIGHT_QUOTE_BATCH):
         batch, js = syms[i:i + NIGHT_QUOTE_BATCH], None
         for attempt in range(2):
@@ -685,7 +723,8 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
         if js is None:
             failed += len(batch)
             continue
-        rows += night_quote_rows(js, td, snap, seen)
+        n_quotes += len((((js or {}).get("quoteResponse") or {}).get("result")) or [])
+        rows += night_quote_rows(js, td, snap, seen, hits, probe)
         time.sleep(0.5)
     d = out / NIGHT_DIR
     d.mkdir(parents=True, exist_ok=True)
@@ -703,7 +742,8 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
     meta.update({"night_asof": now_et.isoformat(timespec="minutes"), "night_for": td.isoformat(),
                  "night_trades_now": len(rows), "night_tickers": int(snaps["ticker"].nunique()) if len(snaps) else 0,
                  "night_rows": int(len(night)), "night_quotes_failed": failed, "night_fields": sorted(seen)[:12],
-                 "night_source": "Yahoo quotes (overnightMarketPrice/Time), one snapshot a half hour"})
+                 "night_quotes": n_quotes, "night_hits": hits, "night_probe": probe,
+                 "night_source": "Yahoo quotes (any extended-session price whose time is in the night), one snapshot a half hour"})
     log(f"night ({td}): {len(rows)} tickers with a night trade now, {meta['night_tickers']} so far, {failed} failed")
 
 

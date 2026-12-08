@@ -147,3 +147,36 @@ def test_the_night_watch_takes_one_snapshot_a_half_hour_and_publishes_it():
     assert sh.index("keeper_window.py night") < sh.index("sleep 300")
     src = (ROOT / "pipeline" / "fetch_data.py").read_text()
     assert 'if a.mode == "night":' in src and 'meta["night_errors"] = errors[-20:]' in src
+
+
+def test_a_night_trade_counts_on_whichever_extended_session_field_carries_it():
+    """Dec 7, 2026, 9:04 PM ET: the first snapshot found no "overnight" field in any Yahoo quote. Every extended
+    session pair is read; only a time inside the night window counts; the pair is counted and a probe kept."""
+    td = dt.date(2026, 12, 8)
+    snap = dt.datetime(2026, 12, 7, 21, 34)
+    et = lambda *a: int(pd.Timestamp(dt.datetime(*a), tz=ET).tz_convert("UTC").timestamp())
+    js = {"quoteResponse": {"result": [
+        {"symbol": "AAPL", "marketState": "POSTPOST", "extendedMarketPrice": 251.2, "extendedMarketTime": et(2026, 12, 7, 21, 31),
+         "postMarketPrice": 250.9, "postMarketTime": et(2026, 12, 7, 19, 59), "regularMarketPrice": 250.0,
+         "regularMarketTime": et(2026, 12, 7, 16, 0)},
+        {"symbol": "MSFT", "postMarketPrice": 400.5, "postMarketTime": et(2026, 12, 7, 22, 2)},
+        {"symbol": "XOM", "postMarketPrice": 110.0, "postMarketTime": et(2026, 12, 7, 19, 30)},     # after hours, not night
+        {"symbol": "NVDA", "marketState": "CLOSED", "regularMarketPrice": 180.0, "regularMarketTime": et(2026, 12, 7, 16, 0)},
+    ]}}
+    hits, probe = {}, {}
+    rows = F.night_quote_rows(js, td, snap, set(), hits, probe)
+    assert {r["ticker"]: r["price"] for r in rows} == {"AAPL": 251.2, "MSFT": 400.5}
+    assert hits == {"extendedMarketTime": 1, "postMarketTime": 1}
+    assert set(probe) == {"AAPL", "NVDA"} and probe["AAPL"]["marketState"] == "POSTPOST"
+    assert probe["AAPL"]["extendedMarketTime"].startswith("2026-12-07T21:31") and "regularMarketTime" in probe["NVDA"]
+
+
+def test_the_night_pass_records_how_many_quotes_came_back_and_what_the_probe_saw(tmp_path):
+    et = lambda *a: int(pd.Timestamp(dt.datetime(*a), tz=ET).tz_convert("UTC").timestamp())
+    reply = lambda syms: {"quoteResponse": {"result": [
+        {"symbol": s, "marketState": "POSTPOST", "regularMarketPrice": 10.0, "regularMarketTime": et(2026, 12, 7, 16, 0)}
+        for s in syms]}}
+    meta = {}
+    F.mode_night(tmp_path, ["AAPL", "SPY", "ZZZ"], meta, dt.datetime(2026, 12, 7, 21, 4, tzinfo=ET), quote_json=reply)
+    assert meta["night_quotes"] == 3 and meta["night_tickers"] == 0 and meta["night_hits"] == {}
+    assert set(meta["night_probe"]) == {"AAPL", "SPY"} and "regularMarketTime" in meta["night_probe"]["SPY"]
