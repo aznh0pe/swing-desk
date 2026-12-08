@@ -2868,7 +2868,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                   "is no timing reading today." + (" Tell Claude in the Swing Desk chat." if now.date() >= cal.NIGHT_SESSION_FIRST_DAY
                                                    else " The feed's first sessions run fills in the last 60 days.")]
         else:
-            timing_doc = SS.study(alerts, ind, sdf, ((state.get("learning") or {}).get("timing") or {}).get("doc"), now)
+            timing_doc = SS.study(alerts, ind, sdf, SS.merge_timing(state.get("learning")), now)
             tl = timing_doc.get("lines") or []
         insights += tl
         night = night if isinstance(night, dict) else {}
@@ -3009,6 +3009,20 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning")] + st_warn if x)
     except Exception as ex:
         journal["storage"] = {"error": repr(ex)[:200]}
+    timing_saves = []                            # Dec 7, 2026: the setups in monthly compressed parts (engine/sessions.py)
+    if timing_doc:
+        try:
+            from . import sessions as SS
+            t_head, t_parts, t_prob = SS.timing_writes(timing_doc, state.get("learning"))
+            if t_prob:
+                journal.setdefault("notes_engine", []).extend(t_prob)
+                journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning")] + t_prob if x)
+            else:
+                timing_saves = list(t_parts.items()) + [(SS.TIMING_HEAD, t_head)]   # the parts first, all in one batch
+        except Exception as ex:  # noqa: BLE001  (a record that cannot be split is said, never a lost review)
+            msg = f"23/5 timing study not saved: {ex!r}"[:200] + " Tell Claude in the Swing Desk chat."
+            journal.setdefault("notes_engine", []).append(msg)
+            journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning"), msg] if x)
     writes = []
     jid = now.strftime("%Y-%m-%d-%H%M")
     journal["id"] = jid
@@ -3016,7 +3030,7 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
     _review_params_writes(out, writes, state_dir, state, P, changes, now, journal, jid)
     for did, doc in ((("stats", LL.pack_stats(stats)), ("portfolio", port)) + ((("storage", storage_doc),) if storage_doc else ())
                      + ((("weakspots", ws_doc),) if ws_doc else ()) + ((("account", acct_doc),) if acct_doc else ())
-                     + ((("timing", timing_doc),) if timing_doc else ())):
+                     + tuple(timing_saves)):
         _write(out, writes, "set", "learning", did, doc)
         if (state.get("learning") or {}).get(did) or (did == "storage" and prev_st):
             writes[-1]["if_version"] = f"VERSION_OF_learning/{did} (get it first)"

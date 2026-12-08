@@ -38,6 +38,11 @@ ARCHIVE_SHARE = 0.25          # an archived alert keeps about a quarter of its s
 SELF_FITTING = ("scans",)     # collections whose documents the engine already trims to fit
 FITTED_DOCS = ("strategy/backtest_detail_", "strategy/params_detail_", "archive/")   # documents the engine sizes itself
 #                                                       (engine.bigdoc, engine.housekeep)
+# Dec 7, 2026: a document that moves its own overflow out at a set size never reaches the limit by growing, so its
+# growth is not projected (the Dec 7 review said learning/lessons would reach the limit in 13 days, but at 150 KB its
+# older lessons move to learning/lessons_NNN, engine/lessons.py). It is still reported at WARN_DOC of the limit:
+# that would mean the move failed.
+CAPPED_DOCS = {"learning/lessons": 150_000}
 
 
 def doc_bytes(doc) -> int:
@@ -116,7 +121,7 @@ def report(state_dir, prev: dict | None, now=None) -> tuple[dict, str, list]:
     for path, b in big.items():
         ref = _rate(history, today, lambda h, p=path: (h.get("big") or {}).get(p))
         per_day = (b - ref[1]) / max(1, (today - ref[0]).days) if ref else None
-        days = (DOC_SAFE - b) / per_day if per_day and per_day > 0 else None
+        days = (DOC_SAFE - b) / per_day if per_day and per_day > 0 and path not in CAPPED_DOCS else None
         if b >= WARN_DOC * DOC_LIMIT or (days is not None and days <= WARN_DOC_DAYS):
             when = f"; at its recent growth it reaches the limit in about {max(0, int(days))} days" if days is not None else ""
             warnings.append(f"Storage: {path} is {b / 1000:.0f} KB of the 256 KB one document may hold "

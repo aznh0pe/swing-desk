@@ -513,3 +513,15 @@ def test_principles_stay_bounded(tmp_path):
     assert any("20-600" in b for b in LS.check_principles([{"topic": "grading", "principle": "short"}]))
     assert any("topic must be" in b for b in LS.check_principles([{"topic": "misc", "principle": "a long enough principle here"}]))
     assert LS.check_principles([]) != []
+
+
+def test_a_document_that_moves_its_own_overflow_out_is_not_projected_to_the_limit(tmp_path):
+    """Dec 7, 2026: the review said learning/lessons (144 KB) would reach the limit in 13 days, but at
+    lessons.ROLL_AT its older lessons move to learning/lessons_NNN. Reported only at 70%: the move failed."""
+    assert ST.CAPPED_DOCS["learning/lessons"] == LS.ROLL_AT
+    hist = [{"d": "2026-12-01", "b": 5_000_000, "n": 900, "big": {"learning/lessons": 90_000}}]
+    st = _state(tmp_path)
+    _doc(st, "learning", "lessons", pad="x" * 144_000)                                     # +54 KB in 14 days
+    assert not [w for w in ST.report(st, {"history": hist}, NOW)[2] if "learning/lessons" in w]
+    _doc(st, "learning", "lessons", pad="x" * 185_000)                                     # past 70%: the roll failed
+    assert [w for w in ST.report(st, {"history": hist}, NOW)[2] if "learning/lessons is 185 KB" in w]

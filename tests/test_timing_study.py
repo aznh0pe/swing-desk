@@ -278,3 +278,83 @@ def test_the_evening_summary_carries_the_days_23_5_reading_and_flags_a_review_wi
         overnight_watch={"timing": {"lines": [bad]}})
     d4 = A.collect(st4, mon)
     assert d4["watch_23_5"] == [bad] and any(x["text"] == bad for x in d4["problems"])
+
+
+# ----------------------------------------------------------------------------- the record's storage (Dec 7, 2026)
+def _tsetups(n, month, seed=0):
+    out = {}
+    for i in range(n):
+        d = f"{month}-{(i % 20) + 1:02d}"
+        out[f"{month}-s{i:03d}-{seed}"] = {"d": d, "tk": f"T{i % 37}", "g": "aplus" if i % 3 else "topup",
+                                           "v": {k: ["closed", 100.0 + i, 101.5 + i / 7, round(0.015 - i / 1e4, 4), "regular", "target"]
+                                                 for k in SS.VARIANTS}}
+    return out
+
+
+def _tsave(st, did, doc, version=1):
+    import json
+    p = pathlib.Path(st) / "learning"
+    p.mkdir(parents=True, exist_ok=True)
+    (p / f"{did}.json").write_text(json.dumps({"id": did, "data": doc, "version": version}, default=str))
+
+
+def test_the_timing_record_is_kept_in_monthly_compressed_parts_and_reads_back_whole(tmp_path):
+    """learning/timing was 183 KB after its first full reading (Dec 7): the setups now live in one compressed
+    document per month and the reader merges them; only parts that changed are written, a part emptied by folding
+    included, and nothing is written when a listed part is missing from the export."""
+    import json
+    from engine import portfolio as PF
+    setups = {**_tsetups(300, "2026-11"), **_tsetups(150, "2026-12")}
+    doc = {"start": "2026-12-07", "setups": setups, "months": {"2026-05": {"as_sent": {"graded": 3, "wins": 2, "ret_sum": 0.01}}},
+           "days": {"2026-12-07": {"tickers": 1400, "night_tickers": 0}}, "summary": {"x": 1}, "verdict": {"propose": None},
+           "sessions_since": 1, "lines": ["a line"]}
+    whole = len(json.dumps(doc))
+    head, parts, prob = SS.timing_writes(doc, None)
+    assert prob == [] and set(parts) == {"timing_2026-11", "timing_2026-12"} and "setups" not in head
+    assert head["parts"] == {"timing_2026-11": 300, "timing_2026-12": 150} and head["lines"] == ["a line"]
+    assert all(len(json.dumps(p)) < whole / 4 for p in parts.values()) and len(json.dumps(head)) < 2_000
+    st = tmp_path / "st"
+    for did, d in list(parts.items()) + [("timing", head)]:
+        _tsave(st, did, d)
+    learning = PF.load_collection(st, "learning")
+    merged = SS.merge_timing(learning)
+    assert merged["setups"] == json.loads(json.dumps(setups)) and "parts" not in merged
+    assert {k: v for k, v in merged.items() if k != "setups"} == {k: v for k, v in doc.items() if k != "setups"}
+    # the same reading again: nothing but the head to write
+    assert SS.timing_writes(merged, learning)[1] == {}
+    # one December setup re-graded: only December is written
+    regraded = json.loads(json.dumps(merged))
+    sid = next(k for k in regraded["setups"] if k.startswith("2026-12"))
+    regraded["setups"][sid]["v"]["as_sent"][3] = -0.02
+    assert set(SS.timing_writes(regraded, learning)[1]) == {"timing_2026-12"}
+    # November folded into the monthly tallies: November is written empty so no folded setup is read twice
+    folded = {**merged, "setups": {k: v for k, v in merged["setups"].items() if not k.startswith("2026-11")}}
+    h2, p2, _ = SS.timing_writes(folded, learning)
+    assert set(p2) == {"timing_2026-11"} and p2["timing_2026-11"]["count"] == 0 and h2["parts"] == {"timing_2026-12": 150}
+    _tsave(st, "timing_2026-11", p2["timing_2026-11"], 2)
+    _tsave(st, "timing", h2, 2)
+    assert set(SS.merge_timing(PF.load_collection(st, "learning"))["setups"]) == set(folded["setups"])
+    # a part the head lists is missing from the export: nothing is written and the problem is said
+    learning = PF.load_collection(st, "learning")
+    learning.pop("timing_2026-12")
+    h3, p3, prob3 = SS.timing_writes(folded, learning)
+    assert p3 == {} and prob3 and "learning/timing_2026-12" in prob3[0] and "Tell Claude in the Swing Desk chat" in prob3[0]
+
+
+def test_a_timing_record_saved_whole_before_the_split_reads_as_it_is_and_is_split_on_its_next_save(tmp_path):
+    from engine import portfolio as PF
+    setups = _tsetups(40, "2026-11")
+    _tsave(tmp_path, "timing", {"id": "timing", "start": "2026-12-07", "setups": setups, "days": {}})
+    learning = PF.load_collection(tmp_path, "learning")
+    merged = SS.merge_timing(learning)
+    assert len(merged["setups"]) == 40
+    head, parts, prob = SS.timing_writes(merged, learning)
+    assert prob == [] and set(parts) == {"timing_2026-11"} and "setups" not in head
+    assert SS.merge_timing({}) is None
+
+
+def test_the_daily_review_reads_and_saves_the_timing_record_through_its_parts():
+    src = (ROOT / "engine" / "calibrate.py").read_text()
+    assert "SS.study(alerts, ind, sdf, SS.merge_timing(state.get(\"learning\")), now)" in src
+    assert "SS.timing_writes(timing_doc, state.get(\"learning\"))" in src
+    assert "((\"timing\", timing_doc),)" not in src                   # never the whole record as one document again

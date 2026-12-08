@@ -37,9 +37,12 @@ a rule by itself: a timing that passes is proposed in the owner's evening summar
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import json
 import math
 import pathlib
+import zlib
 
 import numpy as np
 import pandas as pd
@@ -59,6 +62,70 @@ _MODES = {"as_sent": ("regular", "regular"), "buy_ext": ("extended", "regular"),
 MIN_GRADED, MIN_SESSIONS = 30, 20
 WIN_EDGE, RET_EDGE, HALF_SLACK = 0.02, 0.0015, 0.01
 KEEP_SETUP_DAYS = 180           # per-setup rows older than this fold into monthly tallies (nothing is lost)
+
+# Dec 7, 2026: learning/timing was 183 KB (71% of what one document may hold) after its first full reading: every
+# covered setup's timings are kept for KEEP_SETUP_DAYS, about 420 bytes a setup at about 19 setups a session, close
+# to 1 MB at full length. So the setups live in one compressed document per month of the setup's date
+# (learning/timing_<YYYY-MM>: packed_z, which portfolio.load_collection unpacks; about 50 KB a month at today's pace) and
+# learning/timing keeps everything else (the folded months, the days, the summary, the verdict, the lines) and the
+# list of its parts. Readers merge them (merge_timing). The daily review writes the head and every part whose setups
+# changed in one batch, a part that folding emptied included, so a folded setup is never counted twice; if a part the
+# head lists is missing from the export, nothing is written and the saved copy stays whole (timing_writes).
+TIMING_HEAD = "timing"
+TIMING_PART = "timing_"
+
+
+def _packed(payload: dict) -> dict:
+    raw = json.dumps(payload, separators=(",", ":"), default=str).encode()
+    return {"packed_z": base64.b64encode(zlib.compress(raw, 9)).decode(), "packed_keys": sorted(payload)}
+
+
+def merge_timing(learning: dict | None) -> dict | None:
+    """learning/timing as one document: the head with the setups of every monthly part (a whole document, as saved
+    before Dec 7, 2026, reads as it is). learning: {doc id: {"doc", "version"}}, portfolio.load_collection's form."""
+    learning = learning or {}
+    head = (learning.get(TIMING_HEAD) or {}).get("doc")
+    if not head:
+        return None
+    doc = {k: v for k, v in head.items() if k != "parts"}
+    setups = dict(head.get("setups") or {})
+    for did in sorted(learning):
+        if did.startswith(TIMING_PART):
+            setups.update(((learning[did] or {}).get("doc") or {}).get("setups") or {})
+    doc["setups"] = setups
+    return doc
+
+
+def timing_months(doc: dict) -> dict:
+    """{month: {setup id: row}} by the month of each setup's date."""
+    out = {}
+    for sid, r in (doc.get("setups") or {}).items():
+        out.setdefault(str((r or {}).get("d") or "")[:7] or "undated", {})[sid] = r
+    return out
+
+
+def timing_writes(doc: dict, learning: dict | None) -> tuple[dict, dict, list]:
+    """(head, {part id: part document} to write, problems) for a reading made from merge_timing(learning). The parts
+    to write are those whose setups differ from the saved ones, a saved part now empty included. A part the saved
+    head lists but the export does not hold is a problem, and then nothing is to be written."""
+    learning = learning or {}
+    months = timing_months(doc)
+    head = {k: v for k, v in doc.items() if k != "setups"}
+    head["parts"] = {f"{TIMING_PART}{m}": len(s) for m, s in sorted(months.items())}
+    saved_head = (learning.get(TIMING_HEAD) or {}).get("doc") or {}
+    missing = sorted(p for p in (saved_head.get("parts") or {}) if p not in learning)
+    if missing:
+        return head, {}, [f"23/5 timing study not saved: the export has no {', '.join('learning/' + p for p in missing)}, "
+                          "which learning/timing lists, so the saved copy was kept whole. Tell Claude in the Swing Desk chat."]
+    saved = {did: ((v or {}).get("doc") or {}).get("setups") or {} for did, v in learning.items() if did.startswith(TIMING_PART)}
+    parts = {}
+    for pid in sorted(set(head["parts"]) | set(saved)):
+        m = pid[len(TIMING_PART):]
+        setups = months.get(m) or {}
+        if pid in saved and saved[pid] == json.loads(json.dumps(setups, default=str)):
+            continue
+        parts[pid] = {"id": pid, "kind": "timing_setups", "month": m, "count": len(setups), **_packed({"setups": setups})}
+    return head, parts, []
 
 
 # ----------------------------------------------------------------------------- the session summaries
