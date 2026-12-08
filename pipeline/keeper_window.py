@@ -72,8 +72,25 @@ def state(now_et: dt.datetime) -> str:
     return "off"
 
 
+def in_night_session(now_et: dt.datetime) -> bool:
+    """Dec 7, 2026: the night session (9:00 PM to 4:00 AM ET) of a trading day is on: the night watch then takes a
+    quote snapshot every half hour (pipeline/fetch_data.py mode night)."""
+    d = now_et.date()
+    trading = (lambda x: cal.is_trading_day(x)) if cal else (lambda x: x.weekday() < 5)
+    mins = now_et.hour * 60 + now_et.minute
+    if mins >= 21 * 60:
+        return trading(d + dt.timedelta(days=1))
+    if mins < 4 * 60:
+        return trading(d)
+    return False
+
+
 if __name__ == "__main__":
     now = dt.datetime.now(ET)
+    if sys.argv[1:] == ["night"]:        # exit 0 = the night session is on (take a snapshot), 1 = it is not
+        on = in_night_session(now)
+        print(f"{now:%Y-%m-%d %H:%M} ET: night session {'on' if on else 'off'}")
+        sys.exit(0 if on else 1)
     st = "on" if os.environ.get("KEEPER_FORCE") == "1" else state(now)   # KEEPER_FORCE: the hand-over test only
     print(f"{now:%Y-%m-%d %H:%M} ET: refresh loop {st}")
     sys.exit({"on": 0, "off": 1, "wait": 2}[st])   # exit 0 = refresh, 2 = stay alive and sleep, 1 = stop

@@ -11,6 +11,7 @@ BRANCH="${DATA_BRANCH:-data}"   # the live feed; a trial universe is built on an
 START=$(date +%s)
 LIMIT=$(( ${LOOP_LIMIT_MIN:-330} * 60 ))   # hand over to a new run well before GitHub's 6-hour job limit (LOOP_LIMIT_MIN: tests)
 FAILS=0
+NIGHT_SLOT=""   # the half hour of the last night snapshot (Dec 7, 2026)
 
 pass() {
   for attempt in 1 2 3; do
@@ -64,6 +65,19 @@ while :; do
   if [ "$KEEP" -eq 2 ]; then
     # Night watch (Dec 3, 2026): between windows the run stays alive and fetches nothing, so the pre-market
     # refresh starts on time whatever GitHub's schedule does that morning.
+    # Dec 7, 2026: during the night session (9 PM to 4 AM ET) it takes one quote snapshot each half hour and
+    # publishes it: Yahoo's bars carry no night trades (pipeline/fetch_data.py mode night).
+    if python pipeline/keeper_window.py night; then
+      slot=$(( $(date +%s) / 1800 ))
+      if [ "$slot" != "$NIGHT_SLOT" ]; then
+        NIGHT_SLOT="$slot"
+        if python pipeline/fetch_data.py --mode night --out out && publish; then
+          echo "night snapshot published $(date -u +%H:%MZ)"
+        else
+          echo "::warning::night snapshot failed"
+        fi
+      fi
+    fi
     sleep 300
     continue
   fi

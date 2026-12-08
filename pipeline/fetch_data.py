@@ -548,6 +548,9 @@ def mode_sessions(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.
     if rows.empty:
         errors.append("sessions: no bars")
         return
+    snap_night = night_session_rows(out)          # Dec 7, 2026: the night comes from quote snapshots (mode_night)
+    if len(snap_night) and not (rows["session"] == "night").any():
+        rows = pd.concat([rows, snap_night], ignore_index=True)
     months = write_sessions(out, rows)
     last = rows["date"].max().date()
     recent = rows[rows["date"] == rows["date"].max()]
@@ -560,6 +563,148 @@ def mode_sessions(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.
                  "sessions_night_rows": int(len(night)),
                  "sessions_night_last": str(night["date"].max().date()) if len(night) else None})
     log(f"sessions: {len(rows)} rows through {last} ({len(night)} night rows), months {months}")
+
+
+# ----------------------------------------------------------------------------- the night session, from quotes
+# Dec 7, 2026: Yahoo's 30-minute bars stop at 8:00 PM ET and start again at 4:00 AM ET, so the first night session
+# (Sun Dec 6, 9 PM to Mon 4 AM ET) left no night bars at all (meta sessions_night_rows 0). Yahoo's quotes do carry
+# the night: overnightMarketPrice and overnightMarketTime, the last overnight trade and when it happened. So through
+# the night the workflow's night watch takes a snapshot of every ticker's quote each half hour (refresh_loop.sh,
+# keeper_window.py night), and every half hour in which a ticker shows a new overnight trade becomes a 30-minute bar
+# at that trade's price, summed into the night session like any other bars (summarize_sessions). Quotes carry no
+# overnight volume (volume 0), and a night high or low is the highest or lowest trade a snapshot saw, not every trade.
+NIGHT_DIR = "night"
+NIGHT_QUOTE_BATCH = 150
+NIGHT_KEEP_FILES = 15
+QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
+NIGHT_COLS = ["ticker", "trade_et", "price", "snap_et"]
+
+
+def night_trade_date(now_et: dt.datetime) -> dt.date | None:
+    """The trade date a moment of the night session belongs to (9 PM to midnight ET: the next calendar day, if it is
+    a trading day; midnight to 4 AM: today, if it is one), or None outside the night session."""
+    mins = now_et.hour * 60 + now_et.minute
+    d = now_et.date()
+    if mins >= NIGHT_START_MIN:
+        nd = d + dt.timedelta(days=1)
+        return nd if _trading(nd) else None
+    if mins < PRE_START_MIN:
+        return d if _trading(d) else None
+    return None
+
+
+def night_window(td: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    """The night session of trade date td, naive ET: 9:00 PM the evening before to 4:00 AM."""
+    return (dt.datetime.combine(td - dt.timedelta(days=1), dt.time(21, 0)), dt.datetime.combine(td, dt.time(4, 0)))
+
+
+def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: set | None = None) -> list[dict]:
+    """A batch quote reply -> one row per ticker whose last overnight trade falls in td's night session."""
+    start, end = night_window(td)
+    res = (((js or {}).get("quoteResponse") or {}).get("result")) or []
+    rows = []
+    for q in res:
+        keys = [k for k in q if "overnight" in str(k).lower()]
+        if seen is not None:
+            seen.update(keys)
+        pk = "overnightMarketPrice" if "overnightMarketPrice" in q else next((k for k in keys if k.lower().endswith("price")), None)
+        tk = "overnightMarketTime" if "overnightMarketTime" in q else next((k for k in keys if k.lower().endswith("time")), None)
+        sym = q.get("symbol")
+        if not sym or pk is None or tk is None:
+            continue
+        try:
+            price, t = float(q[pk]), q[tk]
+            ts = pd.Timestamp(int(t), unit="s", tz="UTC") if isinstance(t, (int, float)) else pd.Timestamp(t)
+            ts = (ts if ts.tzinfo else ts.tz_localize("UTC")).tz_convert(ET).tz_localize(None)
+        except Exception:
+            continue
+        if not price > 0 or not (start <= ts.to_pydatetime() < end):
+            continue
+        rows.append({"ticker": str(sym), "trade_et": ts.isoformat(), "price": round(price, 4),
+                     "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M")})
+    return rows
+
+
+def night_bars(snaps: pd.DataFrame) -> pd.DataFrame:
+    """Snapshot rows -> 30-minute bars: one per ticker and half hour in which a new overnight trade was seen."""
+    cols = ["date", "ticker", "open", "high", "low", "close", "volume"]
+    if snaps is None or snaps.empty:
+        return pd.DataFrame(columns=cols)
+    s = snaps.copy()
+    s["ts"] = pd.to_datetime(s["trade_et"])
+    s = s.drop_duplicates(["ticker", "ts"]).sort_values(["ticker", "ts"])
+    s["date"] = s["ts"].dt.floor("30min")
+    b = s.groupby(["ticker", "date"], sort=False)["price"].agg(open="first", high="max", low="min", close="last").reset_index()
+    b["volume"] = 0
+    return b[cols]
+
+
+def _night_files(out: pathlib.Path) -> list:
+    d = out / NIGHT_DIR
+    return sorted(d.glob("night_*.csv.gz")) if d.exists() else []
+
+
+def night_session_rows(out: pathlib.Path) -> pd.DataFrame:
+    """The night session rows the snapshots on file make (summarize_sessions on night_bars)."""
+    frames = []
+    for p in _night_files(out):
+        try:
+            frames.append(pd.read_csv(p))
+        except Exception as e:
+            errors.append(f"night file {p.name}: {e!r}"[:160])
+    if not frames:
+        return pd.DataFrame()
+    rows = summarize_sessions(night_bars(pd.concat(frames, ignore_index=True)))
+    return rows[rows["session"] == "night"].reset_index(drop=True)
+
+
+def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime, quote_json=None):
+    """One snapshot of every ticker's overnight trade (see above). quote_json(symbols) -> reply: the tests' stand-in."""
+    td = night_trade_date(now_et)
+    if td is None:
+        log("night: outside the night session, nothing to do")
+        return
+    if quote_json is None:
+        from yfinance.data import YfData   # handles Yahoo's cookie and crumb
+        yd = YfData()
+
+        def quote_json(symbols):
+            return yd.get_raw_json(QUOTE_URL, params={"symbols": ",".join(symbols), "formatted": "false"}, timeout=30)
+    snap = now_et.replace(tzinfo=None)
+    syms = [t for t in tickers if not str(t).startswith("^")]
+    rows, seen, failed = [], set(), 0
+    for i in range(0, len(syms), NIGHT_QUOTE_BATCH):
+        batch, js = syms[i:i + NIGHT_QUOTE_BATCH], None
+        for attempt in range(2):
+            try:
+                js = quote_json(batch)
+                break
+            except Exception as e:
+                errors.append(f"night quotes batch {i}: {e!r}"[:160])
+                time.sleep(5 * (attempt + 1))
+        if js is None:
+            failed += len(batch)
+            continue
+        rows += night_quote_rows(js, td, snap, seen)
+        time.sleep(0.5)
+    d = out / NIGHT_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"night_{td.isoformat()}.csv.gz"
+    old = pd.read_csv(p) if p.exists() else pd.DataFrame(columns=NIGHT_COLS)
+    snaps = pd.concat([old, pd.DataFrame(rows, columns=NIGHT_COLS)], ignore_index=True)
+    snaps = snaps.drop_duplicates(["ticker", "trade_et"], keep="first")
+    snaps.to_csv(p, index=False)
+    for q in _night_files(out)[:-NIGHT_KEEP_FILES]:   # the session rows keep the nights; the snapshots go after 15
+        q.unlink()
+    night = summarize_sessions(night_bars(snaps))
+    night = night[night["session"] == "night"]
+    if len(night):
+        write_sessions(out, night)
+    meta.update({"night_asof": now_et.isoformat(timespec="minutes"), "night_for": td.isoformat(),
+                 "night_trades_now": len(rows), "night_tickers": int(snaps["ticker"].nunique()) if len(snaps) else 0,
+                 "night_rows": int(len(night)), "night_quotes_failed": failed, "night_fields": sorted(seen)[:12],
+                 "night_source": "Yahoo quotes (overnightMarketPrice/Time), one snapshot a half hour"})
+    log(f"night ({td}): {len(rows)} tickers with a night trade now, {meta['night_tickers']} so far, {failed} failed")
 
 
 def mode_intraday(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
@@ -760,6 +905,19 @@ def main():
     except Exception:
         prev_u = {}
     today = str(now_et.date())
+    if a.mode == "night":
+        # Dec 7, 2026: a night snapshot touches only the night files, the session rows and its own meta fields: no
+        # universe rebuild, no freshness stamp (the pre-market check reads generated_utc) and no day errors.
+        items = prev_u.get("items") or U.build(uni_p, mode=umode, today=today, daily_path=out / "daily.csv.gz")
+        try:
+            mode_night(out, [i["ticker"] for i in items], meta, now_et)
+        except Exception as e:
+            errors.append(f"night crashed: {e!r}"[:300])
+            traceback.print_exc()
+        meta["night_errors"] = errors[-20:]
+        meta_p.write_text(json.dumps(meta, indent=1))
+        print(f"::notice::modes=night errors={len(errors)}")
+        return
     if prev_u.get("items") and prev_u.get("built") == today and prev_u.get("mode") == umode and a.mode not in ("all", "universe"):
         items = prev_u["items"]  # the list is screened once a day, on the day's first pass
     else:
