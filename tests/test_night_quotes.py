@@ -209,9 +209,11 @@ def test_each_night_snapshot_asks_nasdaq_about_the_probe_tickers_without_failing
 
 
 
-def test_the_night_is_read_from_nasdaq_in_batches_and_yahoo_only_fills_what_nasdaq_lacks(tmp_path, monkeypatch):
-    """Dec 8, 2026, 1:03 AM ET: Nasdaq's quote service carried the night ("Global Trading Session"; its watchlist
-    call answers for several tickers with an ISO last-trade time). Every ticker is read from it in batches."""
+def test_the_night_is_read_from_nasdaq_and_a_trade_is_a_price_change_between_snapshots(tmp_path, monkeypatch):
+    """Dec 8, 2026: Nasdaq's quote service carries the night, but its watchlist answers 20 tickers a call and its
+    last-trade time is the time of the request (all 1,092 rows of the 1:14 AM snapshot read 1:14-1:15 AM). So a Nasdaq
+    row is an observation, the night's first one is the baseline, and a trade is a change of price after it; Yahoo
+    rows (their time is the trade's) fill only tickers Nasdaq lacks; the night's session rows are replaced whole."""
     class R:
         def __init__(self, code, js):
             self.status_code, self._js = code, js
@@ -221,6 +223,7 @@ def test_the_night_is_read_from_nasdaq_in_batches_and_yahoo_only_fills_what_nasd
 
     monkeypatch.setattr(F, "NASDAQ_BATCH", 2)
     monkeypatch.setattr(F.time, "sleep", lambda s: None)
+    clock = {"t": "2026-12-08T01:05:12-05:00", "px": {"aapl|stocks": "$348.34", "brk.b|stocks": "$1,012.50", "spy|etf": "$723.65"}}
     calls = []
 
     def get(url, params=None):
@@ -228,23 +231,27 @@ def test_the_night_is_read_from_nasdaq_in_batches_and_yahoo_only_fills_what_nasd
         calls.append(syms)
         if "zzz|stocks" in syms:
             return R(503, {})
-        rows = {"aapl|stocks": {"symbol": "AAPL", "lastSalePrice": "$348.34",
-                                "lastTradeTimestampDateTime": "2026-12-08T01:03:59.6172925-05:00"},
-                "brk.b|stocks": {"symbol": "BRK.B", "lastSalePrice": "$1,012.50",
-                                 "lastTradeTimestampDateTime": "2026-12-07T22:15:00-05:00"},
-                "spy|etf": {"symbol": "SPY", "lastSalePrice": "$723.65",
-                            "lastTradeTimestampDateTime": "2026-12-07T19:59:00-05:00"}}   # after hours: not night
-        return R(200, {"data": [rows[s] for s in syms if s in rows]})
+        return R(200, {"data": [{"symbol": s.split("|")[0].upper(), "lastSalePrice": clock["px"][s],
+                                 "lastTradeTimestampDateTime": clock["t"]} for s in syms if s in clock["px"]]})
     yahoo = lambda syms: {"quoteResponse": {"result": [
         {"symbol": "MSFT", "postMarketPrice": 400.5, "postMarketTime": _epoch("2026-12-07T23:30:00")},
         {"symbol": "AAPL", "postMarketPrice": 1.0, "postMarketTime": _epoch("2026-12-07T23:30:00")}]}}
+    # an earlier reading left a night row for BRK-B that the observations do not support
+    F.write_sessions(tmp_path, pd.DataFrame([{"date": "2026-12-08", "ticker": "BRK-B", "session": "night", "open": 1.0,
+                                              "high": 1.0, "low": 1.0, "close": 1.0, "volume": 0, "bars": 1}]))
+    tickers, kinds = ["AAPL", "BRK-B", "SPY", "MSFT", "ZZZ"], {"SPY": "etf"}
     meta = {}
-    F.mode_night(tmp_path, ["AAPL", "BRK-B", "SPY", "MSFT", "ZZZ"], meta, _et("2026-12-08T01:05:00"),
-                 quote_json=yahoo, nasdaq_get_fn=get, kinds={"SPY": "etf"})
+    F.mode_night(tmp_path, tickers, meta, _et("2026-12-08T01:05:00"), quote_json=yahoo, nasdaq_get_fn=get, kinds=kinds)
     assert calls[0] == ["aapl|stocks", "brk.b|stocks"] and ["spy|etf", "msft|stocks"] in calls
-    snaps = pd.read_csv(tmp_path / "night" / "night_2026-12-08.csv.gz")
-    got = {r.ticker: r.price for r in snaps.itertuples()}
-    assert got == {"AAPL": 348.34, "BRK-B": 1012.5, "MSFT": 400.5}          # Nasdaq's AAPL, not Yahoo's
-    assert meta["night_nasdaq_trades"] == 2 and meta["night_nasdaq_failed"] == 1 and meta["night_tickers"] == 3
-    assert meta["night_rows"] == 3 and "Nasdaq" in meta["night_source"]
+    assert meta["night_nasdaq_answered"] == 3 and meta["night_nasdaq_failed"] == 1 and meta["night_observed"] == 4
+    assert meta["night_tickers"] == 1 and meta["night_trades_now"] == 1             # only Yahoo's MSFT: the rest is baseline
+    clock.update(t="2026-12-08T01:35:09-05:00", px={"aapl|stocks": "$349.00", "brk.b|stocks": "$1,012.50", "spy|etf": "$724.00"})
+    meta = {}
+    F.mode_night(tmp_path, tickers, meta, _et("2026-12-08T01:35:00"), quote_json=yahoo, nasdaq_get_fn=get, kinds=kinds)
+    assert meta["night_tickers"] == 3 and meta["night_trades_now"] == 2 and meta["night_rows"] == 3
+    rows = pd.read_parquet(tmp_path / F.SESSIONS_DIR / "sessions_2026-12.parquet")
+    night = rows[rows["session"] == "night"].set_index("ticker")
+    assert set(night.index) == {"AAPL", "SPY", "MSFT"}                              # BRK-B never moved: no row
+    assert night.loc["AAPL", "close"] == 349.0 and "Nasdaq" in meta["night_source"]
     assert any("Nasdaq batch" in e for e in F.errors)
+    assert len(F.night_session_rows(tmp_path)) == 3                                 # the sessions pass reads the same

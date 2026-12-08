@@ -577,7 +577,7 @@ NIGHT_DIR = "night"
 NIGHT_QUOTE_BATCH = 150
 NIGHT_KEEP_FILES = 15
 QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
-NIGHT_COLS = ["ticker", "trade_et", "price", "snap_et"]
+NIGHT_COLS = ["ticker", "trade_et", "price", "snap_et", "src"]
 
 
 def night_trade_date(now_et: dt.datetime) -> dt.date | None:
@@ -675,7 +675,12 @@ def nasdaq_probe(get=None) -> dict:
 # SPY and QQQ last traded at 1:03 AM ET; its watchlist call answers for several tickers at once with
 # lastTradeTimestampDateTime, an ISO time with its offset). So the capture reads every ticker from it in batches of
 # NASDAQ_BATCH each half hour; Yahoo's quotes stay as a second reader in case they start carrying the night.
-NASDAQ_BATCH = 40
+NASDAQ_BATCH = 20
+# Dec 8, 2026, 1:14 AM ET, the first Nasdaq snapshot: the watchlist call answers at most 20 tickers (1,092 of 2,183
+# came back in batches of 40), and its lastTradeTimestampDateTime is the time of the request, not of the last trade
+# (all 1,092 read 1:14:43-1:15:21 AM). So a Nasdaq row is an observation of the last price (src "nasdaq"), and a night
+# trade is a change of that price from the ticker's previous observation (night_trades): the first observation of
+# the night is the baseline. A trade at the same price as the one before it is not seen, and there is no volume.
 
 
 def nasdaq_symbol(ticker: str, kind: str | None) -> str:
@@ -690,8 +695,8 @@ def _money(x) -> float | None:
 
 
 def nasdaq_night_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, back: dict | None = None) -> list[dict]:
-    """A watchlist reply -> one row per ticker whose last trade falls in td's night session. back maps Nasdaq's
-    symbol (upper case) to our ticker."""
+    """A watchlist reply -> one observation per ticker (its last price, at the reply's time, which must be inside
+    td's night session). back maps Nasdaq's symbol (upper case) to our ticker."""
     start, end = night_window(td)
     data = (js or {}).get("data") or []
     rows = []
@@ -709,8 +714,23 @@ def nasdaq_night_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, back: 
         if not (start <= ts.to_pydatetime() < end):
             continue
         rows.append({"ticker": (back or {}).get(sym, sym.replace(".", "-")), "trade_et": ts.isoformat(),
-                     "price": round(price, 4), "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M")})
+                     "price": round(price, 4), "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M"), "src": "nasdaq"})
     return rows
+
+
+def night_trades(snaps: pd.DataFrame) -> pd.DataFrame:
+    """The rows that show a night trade: a Yahoo row (its time is the trade's) and a Nasdaq observation whose price
+    differs from the same ticker's previous Nasdaq observation (the first one of the night is the baseline)."""
+    if snaps is None or snaps.empty:
+        return pd.DataFrame(columns=NIGHT_COLS)
+    s = snaps.copy()
+    s["src"] = s["src"].fillna("nasdaq") if "src" in s else "nasdaq"
+    s["_ts"] = pd.to_datetime(s["trade_et"])
+    y = s[s["src"] == "yahoo"]
+    n = s[s["src"] == "nasdaq"].sort_values(["ticker", "_ts"])
+    prev = n.groupby("ticker")["price"].shift()
+    n = n[prev.notna() & (n["price"].round(4) != prev.round(4))]
+    return pd.concat([y, n]).drop(columns="_ts").sort_values(["ticker", "trade_et"]).reset_index(drop=True)
 
 
 def nasdaq_watchlist(symbols: list[str], get=None) -> dict:
@@ -752,7 +772,7 @@ def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: s
         if hits is not None:
             hits[best[2]] = hits.get(best[2], 0) + 1
         rows.append({"ticker": str(sym), "trade_et": best[1].isoformat(), "price": round(best[0], 4),
-                     "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M")})
+                     "snap_et": snap_et.strftime("%Y-%m-%dT%H:%M"), "src": "yahoo"})
     return rows
 
 
@@ -785,8 +805,25 @@ def night_session_rows(out: pathlib.Path) -> pd.DataFrame:
             errors.append(f"night file {p.name}: {e!r}"[:160])
     if not frames:
         return pd.DataFrame()
-    rows = summarize_sessions(night_bars(pd.concat(frames, ignore_index=True)))
+    rows = summarize_sessions(night_bars(night_trades(pd.concat(frames, ignore_index=True))))
     return rows[rows["session"] == "night"].reset_index(drop=True)
+
+
+def replace_night_sessions(out: pathlib.Path, td: dt.date, rows: pd.DataFrame) -> None:
+    """Put td's night rows in its month's sessions file in place of the ones there: they are recomputed whole from
+    the night's observations every half hour, and merge_sessions would keep an older row with more bars."""
+    d = out / SESSIONS_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"sessions_{td.strftime('%Y-%m')}.parquet"
+    old = pd.read_parquet(p) if p.exists() else None
+    if old is not None and len(old):
+        old = old[~((pd.to_datetime(old["date"]).dt.date == td) & (old["session"] == "night"))]
+    new = rows.copy() if rows is not None and len(rows) else None
+    if new is not None:
+        new["date"] = pd.to_datetime(new["date"])
+    merged = merge_sessions(old, new) if new is not None else old
+    if merged is not None:
+        merged.to_parquet(p, index=False, compression="zstd")
 
 
 def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime, quote_json=None,
@@ -849,23 +886,31 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"night_{td.isoformat()}.csv.gz"
     old = pd.read_csv(p) if p.exists() else pd.DataFrame(columns=NIGHT_COLS)
+    if "src" not in old:
+        old["src"] = "nasdaq"
     snaps = pd.concat([old, pd.DataFrame(rows, columns=NIGHT_COLS)], ignore_index=True)
-    snaps = snaps.drop_duplicates(["ticker", "trade_et"], keep="first")
+    snaps["src"] = snaps["src"].fillna("nasdaq")
+    snaps = snaps.drop_duplicates(["ticker", "trade_et", "src"], keep="first")
     snaps.to_csv(p, index=False)
     for q in _night_files(out)[:-NIGHT_KEEP_FILES]:   # the session rows keep the nights; the snapshots go after 15
         q.unlink()
-    night = summarize_sessions(night_bars(snaps))
-    night = night[night["session"] == "night"]
-    if len(night):
-        write_sessions(out, night)
+    trades = night_trades(snaps)
+    night = summarize_sessions(night_bars(trades)) if len(trades) else pd.DataFrame()
+    night = night[night["session"] == "night"] if len(night) else night
+    replace_night_sessions(out, td, night)
+    now_snap = snap.strftime("%Y-%m-%dT%H:%M")
     meta.update({"night_asof": now_et.isoformat(timespec="minutes"), "night_for": td.isoformat(),
-                 "night_trades_now": len(rows), "night_tickers": int(snaps["ticker"].nunique()) if len(snaps) else 0,
+                 "night_trades_now": int((trades["snap_et"] == now_snap).sum()) if len(trades) else 0,
+                 "night_tickers": int(trades["ticker"].nunique()) if len(trades) else 0,
+                 "night_observed": int(snaps["ticker"].nunique()) if len(snaps) else 0, "night_obs": int(len(snaps)),
                  "night_rows": int(len(night)), "night_quotes_failed": failed, "night_fields": sorted(seen)[:12],
                  "night_quotes": n_quotes, "night_hits": hits, "night_probe": probe,
-                 "night_nasdaq_answered": n_answered, "night_nasdaq_failed": n_failed, "night_nasdaq_trades": len(n_rows),
-                 "night_source": ("Nasdaq quote service (watchlist, last trade time and price), one snapshot a half "
-                                  "hour; Yahoo quotes where Nasdaq has none")})
-    log(f"night ({td}): {len(rows)} tickers with a night trade now, {meta['night_tickers']} so far, {failed} failed")
+                 "night_nasdaq_answered": n_answered, "night_nasdaq_failed": n_failed,
+                 "night_source": ("Nasdaq quote service (watchlist): each ticker's last price every half hour; a night "
+                                  "trade is a change from its previous reading (no volume); Yahoo quotes where Nasdaq "
+                                  "has none")})
+    log(f"night ({td}): {meta['night_trades_now']} tickers traded since the last snapshot, {meta['night_tickers']} "
+        f"so far of {meta['night_observed']} read, {n_failed} failed")
 
 
 def mode_intraday(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
