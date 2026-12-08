@@ -180,3 +180,36 @@ def test_the_night_pass_records_how_many_quotes_came_back_and_what_the_probe_saw
     F.mode_night(tmp_path, ["AAPL", "SPY", "ZZZ"], meta, dt.datetime(2026, 12, 7, 21, 4, tzinfo=ET), quote_json=reply)
     assert meta["night_quotes"] == 3 and meta["night_tickers"] == 0 and meta["night_hits"] == {}
     assert set(meta["night_probe"]) == {"AAPL", "SPY"} and "regularMarketTime" in meta["night_probe"]["SPY"]
+
+
+def test_each_night_snapshot_asks_nasdaq_about_the_probe_tickers_without_failing_the_pass(tmp_path):
+    """Dec 7, 2026, 9:14 PM ET: Yahoo carried no night trade; Nasdaq runs a night session itself, so its quote
+    service is asked about the probe tickers and its answers kept, a failure included."""
+    class R:
+        def __init__(self, code, js):
+            self.status_code, self._js = code, js
+
+        def json(self):
+            return self._js
+
+    calls = []
+
+    def get(url, params=None):
+        calls.append((url, params))
+        if "watchlist" in url:
+            return R(200, {"data": [{"symbol": "AAPL", "lastSalePrice": "$350.10", "lastTradeTimestamp": "Dec 7, 2026 9:12 PM ET"}]})
+        if "/TSLA/" in url:
+            raise TimeoutError("slow")
+        return R(200, {"data": {"marketStatus": "Overnight", "primaryData": {"lastSalePrice": "$350.10",
+                                "lastTradeTimestamp": "Dec 7, 2026 9:12 PM ET", "isRealTime": True}}})
+    p = F.nasdaq_probe(get)
+    assert p["AAPL"]["marketStatus"] == "Overnight" and p["AAPL"]["time"].endswith("9:12 PM ET")
+    assert "error" in p["TSLA"] and p["_watchlist"]["rows"] == 1
+    assert any("assetclass=etf" in u for u, _ in calls if "/SPY/" in u)
+    meta = {}
+    reply = lambda syms: {"quoteResponse": {"result": []}}
+    F.mode_night(tmp_path, ["AAPL"], meta, dt.datetime(2026, 12, 7, 21, 14, tzinfo=ET), quote_json=reply, nasdaq_get_fn=get)
+    assert meta["night_nasdaq_probe"]["AAPL"]["marketStatus"] == "Overnight"
+    meta = {}
+    F.mode_night(tmp_path, ["AAPL"], meta, dt.datetime(2026, 12, 7, 21, 14, tzinfo=ET), quote_json=reply)
+    assert meta["night_nasdaq_probe"] == {}                      # a test's stand-in quotes never reach the network

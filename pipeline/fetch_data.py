@@ -628,6 +628,50 @@ def night_probe_of(q: dict) -> dict:
     return out
 
 
+# Dec 7, 2026, 9:14 PM ET: Yahoo's quotes carry no night trade at all (AAPL, NVDA, TSLA, SPY and QQQ: marketState
+# POSTPOST, last after-hours trade 7:58-7:59 PM ET, nothing later). Nasdaq runs a night session itself, so each
+# snapshot also asks Nasdaq's public quote service about NIGHT_PROBE (a handful of requests, browser-like) and keeps
+# what it says in meta night_nasdaq_probe, to see whether it carries the night before the capture is built on it.
+NASDAQ_INFO = "https://api.nasdaq.com/api/quote/{sym}/info?assetclass={cls}"
+NASDAQ_WATCH = "https://api.nasdaq.com/api/quote/watchlist"
+NASDAQ_HEADERS = {"Accept": "application/json, text/plain, */*", "Origin": "https://www.nasdaq.com",
+                  "Referer": "https://www.nasdaq.com/", "Accept-Language": "en-US,en;q=0.9"}
+NASDAQ_ETFS = {"SPY", "QQQ"}
+
+
+def nasdaq_get(url: str, params=None):
+    from curl_cffi import requests as creq   # comes with yfinance; looks like a browser to the site's bot guard
+    return creq.get(url, params=params, headers=NASDAQ_HEADERS, impersonate="chrome", timeout=20)
+
+
+def nasdaq_probe(get=None) -> dict:
+    """What Nasdaq's quote service says now about NIGHT_PROBE: per symbol the status, market status, last trade
+    time and price; and one watchlist call for all of them (a batch form, if it answers)."""
+    get = get or nasdaq_get
+    out = {}
+    for sym in NIGHT_PROBE:
+        try:
+            r = get(NASDAQ_INFO.format(sym=sym, cls="etf" if sym in NASDAQ_ETFS else "stocks"))
+            js = r.json() if r.status_code == 200 else {}
+            d = (js or {}).get("data") or {}
+            pd_ = d.get("primaryData") or {}
+            out[sym] = {"status": r.status_code, "marketStatus": d.get("marketStatus"),
+                        "last": pd_.get("lastSalePrice"), "time": pd_.get("lastTradeTimestamp"),
+                        "realtime": pd_.get("isRealTime"), "keys": sorted(d)[:20]}
+        except Exception as e:
+            out[sym] = {"error": repr(e)[:160]}
+    try:
+        params = [("symbol", f"{s.lower()}|{'etf' if s in NASDAQ_ETFS else 'stocks'}") for s in NIGHT_PROBE]
+        r = get(NASDAQ_WATCH, params=params)
+        js = r.json() if r.status_code == 200 else {}
+        rows = (js or {}).get("data") or []
+        out["_watchlist"] = {"status": r.status_code, "rows": len(rows) if isinstance(rows, list) else 0,
+                             "first": rows[0] if isinstance(rows, list) and rows else str(js)[:300]}
+    except Exception as e:
+        out["_watchlist"] = {"error": repr(e)[:160]}
+    return out
+
+
 def night_quote_rows(js: dict | None, td: dt.date, snap_et: dt.datetime, seen: set | None = None,
                      hits: dict | None = None, probe: dict | None = None) -> list[dict]:
     """A batch quote reply -> one row per ticker whose latest trade on any extended-session field falls in td's
@@ -696,12 +740,14 @@ def night_session_rows(out: pathlib.Path) -> pd.DataFrame:
     return rows[rows["session"] == "night"].reset_index(drop=True)
 
 
-def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime, quote_json=None):
+def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime, quote_json=None,
+               nasdaq_get_fn=None):
     """One snapshot of every ticker's overnight trade (see above). quote_json(symbols) -> reply: the tests' stand-in."""
     td = night_trade_date(now_et)
     if td is None:
         log("night: outside the night session, nothing to do")
         return
+    quote_json_given = quote_json is not None
     if quote_json is None:
         from yfinance.data import YfData   # handles Yahoo's cookie and crumb
         yd = YfData()
@@ -726,6 +772,10 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
         n_quotes += len((((js or {}).get("quoteResponse") or {}).get("result")) or [])
         rows += night_quote_rows(js, td, snap, seen, hits, probe)
         time.sleep(0.5)
+    try:
+        meta["night_nasdaq_probe"] = nasdaq_probe(nasdaq_get_fn) if nasdaq_get_fn or quote_json_given is False else {}
+    except Exception as e:
+        meta["night_nasdaq_probe"] = {"error": repr(e)[:160]}
     d = out / NIGHT_DIR
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"night_{td.isoformat()}.csv.gz"
