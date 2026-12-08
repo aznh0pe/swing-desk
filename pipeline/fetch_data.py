@@ -733,6 +733,28 @@ def night_trades(snaps: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([y, n]).drop(columns="_ts").sort_values(["ticker", "trade_et"]).reset_index(drop=True)
 
 
+# Dec 8, 2026, 1:22 AM ET: one batch of 20 (SEIC ... REPL) came back empty twice (JSONDecodeError), so 20 tickers went
+# unread. A refused batch is now split in halves down to single tickers, so one ticker Nasdaq will not answer costs
+# only itself; NASDAQ_SPLIT_BUDGET caps the extra calls a pass may make, so an outage is not hammered.
+NASDAQ_SPLIT_BUDGET = 60
+
+
+def nasdaq_read(symbols: list[str], get=None, budget: dict | None = None) -> tuple[list[dict], list[str], list[str]]:
+    """(rows, symbols not answered, errors) for a batch, splitting a refused batch in halves while budget lasts."""
+    budget = budget if budget is not None else {"left": NASDAQ_SPLIT_BUDGET}
+    try:
+        data = (nasdaq_watchlist(symbols, get) or {}).get("data")
+        return (data if isinstance(data, list) else []), [], []
+    except Exception as e:
+        err = f"night Nasdaq {symbols[0]}..{symbols[-1]} ({len(symbols)}): {e!r}"[:160]
+        if len(symbols) == 1 or budget["left"] < 2:
+            return [], list(symbols), [err]
+        budget["left"] -= 2
+        h = len(symbols) // 2
+        a, b = nasdaq_read(symbols[:h], get, budget), nasdaq_read(symbols[h:], get, budget)
+        return a[0] + b[0], a[1] + b[1], [err] + a[2] + b[2]
+
+
 def nasdaq_watchlist(symbols: list[str], get=None) -> dict:
     get = get or nasdaq_get
     r = get(NASDAQ_WATCH, params=[("symbol", s) for s in symbols])
@@ -864,22 +886,21 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
         back = {}
         for t in syms:
             back[str(t).replace("-", ".").upper()] = t
+        budget, unread = {"left": NASDAQ_SPLIT_BUDGET}, []
         for i in range(0, len(syms), NASDAQ_BATCH):
-            batch, js = syms[i:i + NASDAQ_BATCH], None
-            for attempt in range(2):
-                try:
-                    js = nasdaq_watchlist([nasdaq_symbol(t, kinds.get(t)) for t in batch], nasdaq_get_fn)
-                    break
-                except Exception as e:
-                    errors.append(f"night Nasdaq batch {i}: {e!r}"[:160])
-                    time.sleep(5 * (attempt + 1))
-            if js is None:
-                n_failed += len(batch)
-                continue
-            data = (js or {}).get("data")
-            n_answered += len(data) if isinstance(data, list) else 0
-            n_rows += nasdaq_night_rows(js, td, snap, back)
+            batch = [nasdaq_symbol(t, kinds.get(t)) for t in syms[i:i + NASDAQ_BATCH]]
+            data, missed, errs = nasdaq_read(batch, nasdaq_get_fn, budget)
+            if missed == batch and len(batch) > 1 and budget["left"] >= 0:       # one more try for a whole batch
+                time.sleep(5)
+                data, missed, errs2 = nasdaq_read(batch, nasdaq_get_fn, budget)
+                errs += errs2
+            errors.extend(errs)
+            n_failed += len(missed)
+            unread += missed
+            n_answered += len(data)
+            n_rows += nasdaq_night_rows({"data": data}, td, snap, back)
             time.sleep(0.5)
+        meta["night_nasdaq_unread"] = unread[:30]
     have = {r["ticker"] for r in n_rows}
     rows = n_rows + [r for r in rows if r["ticker"] not in have]     # Nasdaq first; Yahoo only where Nasdaq had none
     d = out / NIGHT_DIR

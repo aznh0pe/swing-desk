@@ -253,5 +253,33 @@ def test_the_night_is_read_from_nasdaq_and_a_trade_is_a_price_change_between_sna
     night = rows[rows["session"] == "night"].set_index("ticker")
     assert set(night.index) == {"AAPL", "SPY", "MSFT"}                              # BRK-B never moved: no row
     assert night.loc["AAPL", "close"] == 349.0 and "Nasdaq" in meta["night_source"]
-    assert any("Nasdaq batch" in e for e in F.errors)
+    assert any("night Nasdaq zzz|stocks" in e for e in F.errors) and meta["night_nasdaq_unread"] == ["zzz|stocks"]
     assert len(F.night_session_rows(tmp_path)) == 3                                 # the sessions pass reads the same
+
+
+def test_a_batch_nasdaq_refuses_is_split_until_only_the_ticker_it_will_not_answer_is_left(monkeypatch):
+    """Dec 8, 2026, 1:22 AM ET: one batch of 20 came back empty twice and 20 tickers went unread. A refused batch is
+    split in halves, so only the ticker Nasdaq will not answer stays unread; a budget caps the extra calls."""
+    class R:
+        def __init__(self, code, js):
+            self.status_code, self._js = code, js
+
+        def json(self):
+            if self._js is None:
+                raise ValueError("Expecting value: line 2 column 1 (char 2)")
+            return self._js
+
+    calls = []
+
+    def get(url, params=None):
+        syms = [v for _, v in params]
+        calls.append(syms)
+        if "ui|stocks" in syms:
+            return R(200, None)                       # an empty reply for any batch holding the bad ticker
+        return R(200, {"data": [{"symbol": x.split("|")[0].upper()} for x in syms]})
+    batch = [f"t{i}|stocks" for i in range(19)] + ["ui|stocks"]
+    rows, missed, errs = F.nasdaq_read(batch, get)
+    assert missed == ["ui|stocks"] and len(rows) == 19 and errs and len(calls) < 15
+    budget = {"left": 0}
+    rows, missed, errs = F.nasdaq_read(batch, get, budget)
+    assert missed == batch and rows == []                 # no budget left: the batch is not split
