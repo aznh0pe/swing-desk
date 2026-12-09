@@ -120,7 +120,7 @@ Rollout (update_trigger, exact text of ops/generated):
 - [x] premarket         trig_01BC6UyGsrA3mesQsU6pFbRP (1:22 PM)
 - [x] backup premarket  trig_01WA17hiGscrK1sLsnnpwjEW (1:23 PM)
 - [x] weekend           trig_01XGcnEVgDkEYRGBoFe9xijx (1:23 PM)
-- [ ] backup weekend    trig_01TYGCAK2FcGJmaF9wXMKPLE
+- [x] backup weekend    trig_01TYGCAK2FcGJmaF9wXMKPLE (1:24 PM)
 - [ ] manual            trig_01812Le9m7LTp5vm9HhfZSvN
 - [ ] halfday Dec 24    trig_01KsB1UAjVRRvPmyWFLo6BgE (preclose_halfday.md)
 - [ ] halfday Nov 26 27 trig_019TKNKsiyfCcdzQYzZVekaf (preclose_halfday.md)
