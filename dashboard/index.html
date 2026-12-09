@@ -577,12 +577,12 @@ const NV_ICON = {
 };
 const NV_TEXT = {
   caution: { main: "Doesn't break the trade: the plan is unchanged.", act: "Nothing changes: keep following the status above, and read the news before deciding anything else." },
-  avoid: { main: "Material company news: review this position now.", act: "The plan's stop and exits still apply. Sell early only if the news changes your view of the trade." },
+  avoid: { main: "Material company news. Plan unchanged: keep holding.", act: "The stop, target and time stop still apply. Sell early only if you decide the news changes the trade." },
 };
 function newsBlock(n, inList) {
   const v = n.verdict === "avoid" ? "avoid" : "caution", tx = NV_TEXT[v];
   return `<div class="nv nv-${v}" role="note" data-pos-news="${v}">
-    <div class="nv-top"><span class="nv-badge">${NV_ICON[v]}${v === "avoid" ? "Avoid" : "Caution"}</span><span class="nv-src">News check · ${dtShort(n.at)}</span></div>
+    <div class="nv-top"><span class="nv-badge">${NV_ICON[v]}${v === "avoid" ? "News to review" : "Caution"}</span><span class="nv-src">News check · ${dtShort(n.at)}</span></div>
     <div class="nv-main">${v === "avoid" ? NV_ICON.stop : NV_ICON.ok}<span>${esc(tx.main)}</span></div>
     <div class="nv-why"><b>What it found</b>${esc(n.reason)}.</div>
     ${inList ? "" : `<div class="nv-do">${esc(tx.act)}</div>`}

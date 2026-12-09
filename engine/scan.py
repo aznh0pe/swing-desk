@@ -1546,8 +1546,10 @@ def news_lines(x: dict) -> list[str]:
     core = _NEWS_FROM.sub("", reason).rstrip(". ") or "notable news"
     core = core[0].upper() + core[1:]
     if x.get("verdict") == "avoid":
-        head = (f"- {x['ticker']} · ⛔ **AVOID** · **Material company news: review this position now.** "
-                "The plan's stop and exits still apply; sell early only if the news changes your view of the trade.")
+        # Dec 9, 2026: "AVOID" read like a sell order next to "KEEP HOLDING" (the owner asked which it was on GPN).
+        # On a position he holds, a big headline is news to read; the plan is what tells him what to do.
+        head = (f"- {x['ticker']} · 📰 **NEWS TO REVIEW** · **Material company news. Plan unchanged: keep holding.** "
+                "The stop, target and time stop still apply; sell early only if you decide the news changes the trade.")
     else:
         head = (f"- {x['ticker']} · CAUTION · **Doesn't break the trade: the plan is unchanged.** "
                 "Keep following its status below; read the news before deciding anything else.")

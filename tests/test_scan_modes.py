@@ -486,3 +486,15 @@ def test_position_news_stays_into_the_next_session_until_a_check_looks_again(syn
         {"id": "20261106-0518-premarket", "mode": "premarket", "status": "ok", "session_day": "2026-11-06",
          "started_at": "2026-11-06T05:18:00-08:00", "news_rules": pp.NEWS_RULES, "news_checked": ["S01"]}))
     assert pp.carried_position_news(pp.load_state(str(st)), ["S01"]) == []
+
+
+def test_held_position_news_never_reads_like_an_order():
+    """Dec 9, 2026: GPN showed "AVOID" under its news and "KEEP HOLDING" as its status, and the owner asked
+    which one applied. Big news on a held position is news to review; the plan stays in charge."""
+    from engine.scan import news_lines
+    head = news_lines({"ticker": "GPN", "verdict": "avoid", "reason": "takeover talks reported",
+                       "found_at": "2026-12-09T12:26:46-08:00"})[0]
+    assert "AVOID" not in head.upper().replace("NEWS TO REVIEW", "")
+    assert "NEWS TO REVIEW" in head and "keep holding" in head and "stop, target and time stop still apply" in head
+    page = (__import__("pathlib").Path(__file__).resolve().parent.parent / "dashboard" / "index.html").read_text()
+    assert '"News to review"' in page and "Plan unchanged: keep holding." in page
