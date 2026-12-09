@@ -116,7 +116,7 @@ Rollout (update_trigger, exact text of ops/generated):
 - [x] backup preclose   trig_01G67H8Efdaw2V1wPGevQH4X (10:32 AM)
 - [x] preclose_late     trig_01Jn4J2BQ1M2BHgeEhK8skyc (1:16 PM)
 - [x] postclose         trig_01VJiBMjH2dJJnBrAaTr9BcX (1:17 PM)
-- [ ] backup postclose  trig_01PY6eHAikqDnNCUU4QR2q51
+- [x] backup postclose  trig_01PY6eHAikqDnNCUU4QR2q51 (1:21 PM)
 - [ ] premarket         trig_01BC6UyGsrA3mesQsU6pFbRP
 - [ ] backup premarket  trig_01WA17hiGscrK1sLsnnpwjEW
 - [ ] weekend           trig_01XGcnEVgDkEYRGBoFe9xijx
