@@ -111,7 +111,7 @@ the journal and the summary by itself; the prompt now also puts them in the Lear
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (12:38 PM PT, ops/generated/backup_learning.md; model unchanged)
 
 ## Dec 9, 2026 (10:50 AM): engine fallback 1b uses git, not add_repo
-Rollout (update_trigger, exact text of ops/generated):
+Rollout (update_trigger, exact text of ops/generated). All 17 done by 1:33 PM PT Dec 9:
 - [x] preclose          trig_015vu682N2v147NyT2kAdSLJ (10:29 AM)
 - [x] backup preclose   trig_01G67H8Efdaw2V1wPGevQH4X (10:32 AM)
 - [x] preclose_late     trig_01Jn4J2BQ1M2BHgeEhK8skyc (1:16 PM)
@@ -125,7 +125,7 @@ Rollout (update_trigger, exact text of ops/generated):
 - [x] halfday Dec 24    trig_01KsB1UAjVRRvPmyWFLo6BgE (preclose_halfday.md, 1:26 PM)
 - [x] halfday Nov 26 27 trig_019TKNKsiyfCcdzQYzZVekaf (preclose_halfday.md, 1:27 PM)
 - [x] learning          trig_01V9Hsf7VTMtsod6AoHQnyiP (1:31 PM)
-- [ ] backup learning   trig_01GShKJnc3qaLTWHnZzqHg7o
+- [x] backup learning   trig_01GShKJnc3qaLTWHnZzqHg7o (1:33 PM)
 - [x] weekly            trig_01QZiuM65EDHm187zYcSY7Kk (1:28 PM)
 - [x] backup weekly     trig_01XCwqgr1TMFQuHDDY1drXFa (1:29 PM)
 - [x] checks            trig_01LV85frrsewQRx3WawwkKNV (1:27 PM)
