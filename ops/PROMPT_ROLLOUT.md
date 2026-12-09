@@ -124,7 +124,7 @@ Rollout (update_trigger, exact text of ops/generated):
 - [x] manual            trig_01812Le9m7LTp5vm9HhfZSvN (1:25 PM)
 - [x] halfday Dec 24    trig_01KsB1UAjVRRvPmyWFLo6BgE (preclose_halfday.md, 1:26 PM)
 - [x] halfday Nov 26 27 trig_019TKNKsiyfCcdzQYzZVekaf (preclose_halfday.md, 1:27 PM)
-- [ ] learning          trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [x] learning          trig_01V9Hsf7VTMtsod6AoHQnyiP (1:31 PM)
 - [ ] backup learning   trig_01GShKJnc3qaLTWHnZzqHg7o
 - [x] weekly            trig_01QZiuM65EDHm187zYcSY7Kk (1:28 PM)
 - [x] backup weekly     trig_01XCwqgr1TMFQuHDDY1drXFa (1:29 PM)
