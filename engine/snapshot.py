@@ -8,8 +8,8 @@ database no run can read. Artifact FILES still move to and from disk with both s
 a copy of every database document as files in a private artifact of its own ("Swing Desk Snapshots"):
 
     python3 -m engine.export plan snapshot --artifact <dashboard url> --out $W/state     every collection, whole
-    python3 -m engine.snapshot pack --state $W/state --out $W/pack                        -> files + publish.json
-    (the run publishes the files of publish.json to the snapshots artifact and reads them back to disk)
+    python3 -m engine.snapshot pack --state $W/state --out $W/pack                        -> $W/pack/site + publish.json
+    (the run publishes $W/pack/site, the page with its files, to the snapshots artifact and reads the files back)
     python3 -m engine.snapshot verify --pack $W/pack --read <folder the read-back landed in>
     python3 -m engine.snapshot receipt --pack $W/pack --out $W/receipt --slot evening [--issue "..."]
     python3 -m engine.snapshot unpack --from <folder with the files> --out <state dir>   rebuild the export folder
@@ -38,8 +38,64 @@ PART_BYTES = 3_000_000          # a part stays under the 4 MiB one read call may
 SPACES = {"dashboard": "", "vault1": "vault"}     # space -> sub-folder of the export (the vault's calls use out_dir/vault)
 SKIP = {"vault", "vault_1", "vault_2", "vault_3"}  # folders of the export that are not dashboard collections
 MANIFEST = "manifest.json"
+SITE = "site"                   # the folder of a pack that is published whole: the page, the manifest and the parts
 STALE_HOURS = 30                # the evening summary says so when the newest snapshot is older than this
 SNAPSHOTS_URL = "https://claude.ai/artifact/YLaGbi2WvbKkMmkURS95JM"   # "Swing Desk Snapshots", private, slug fdc6eecc-0e9d-4e6e-9965-5bd3b66e338e
+
+
+PAGE = '''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swing Desk Snapshots</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 20px; background: #f6f7f9; color: #1b1f24; }
+  @media (prefers-color-scheme: dark) { body { background: #14171a; color: #e6e8eb; } .card { background: #1d2126; border-color: #2c3239; } }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { opacity: .75; margin: 0 0 16px; }
+  .card { background: #fff; border: 1px solid #dde1e6; border-radius: 10px; padding: 14px 16px; margin: 0 0 12px; max-width: 760px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 4px 8px 4px 0; font-variant-numeric: tabular-nums; }
+  th { font-weight: 600; opacity: .7; font-size: 13px; }
+  td.n { text-align: right; }
+</style>
+</head>
+<body>
+<h1>Swing Desk Snapshots</h1>
+<p class="sub">A file copy of every record in the Swing Desk database, refreshed twice a day by a scheduled task. It exists so the desk's history can always be read back, whatever tools are available. Nothing here is edited by hand.</p>
+<div class="card" id="status">Loading the latest snapshot&hellip;</div>
+<div class="card" id="detail" hidden></div>
+<script>
+(async () => {
+  const status = document.getElementById("status"), detail = document.getElementById("detail");
+  try {
+    const r = await fetch("manifest.json", { cache: "no-store" });
+    if (!r.ok) throw new Error("no manifest yet");
+    const m = await r.json();
+    const made = new Date(m.made);
+    status.textContent = "Latest snapshot: " + made.toLocaleString() + ". " + (m.docs || 0).toLocaleString() + " records in " +
+      Object.keys(m.files || {}).length + " files (" + ((m.bytes || 0) / 1e6).toFixed(1) + " MB). Engine " + (m.engine || "unknown") + ".";
+    const table = document.createElement("table");
+    const head = table.insertRow();
+    for (const h of ["Where", "Collection", "Records", "Files"]) { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); }
+    for (const [space, cols] of Object.entries(m.spaces || {})) {
+      for (const [name, c] of Object.entries(cols)) {
+        const row = table.insertRow();
+        const cells = [space === "vault1" ? "Vault 1" : "Dashboard", name, (c.docs || 0).toLocaleString(), String((c.parts || []).length)];
+        cells.forEach((t, i) => { const td = row.insertCell(); td.textContent = t; if (i > 1) td.className = "n"; });
+      }
+    }
+    detail.appendChild(table);
+    detail.hidden = false;
+  } catch (e) {
+    status.textContent = "No snapshot has been published yet.";
+  }
+})();
+</script>
+</body>
+</html>
+'''
 
 
 def _sha(b: bytes) -> str:
@@ -85,8 +141,10 @@ def _parts(docs: list, limit: int) -> list:
 def pack(state_dir, out_dir, now=None, part_bytes: int = PART_BYTES) -> dict:
     """Write the files of a snapshot of the export in state_dir into out_dir; returns the manifest."""
     now = now or cal.now_pt()
-    state, out = pathlib.Path(state_dir), pathlib.Path(out_dir)
+    state, top = pathlib.Path(state_dir), pathlib.Path(out_dir)
+    out = top / SITE
     out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text(PAGE)       # the built-in publish action sends the page with its files
     try:
         from . import version as V
         engine = V.fingerprint()
@@ -121,7 +179,7 @@ def pack(state_dir, out_dir, now=None, part_bytes: int = PART_BYTES) -> dict:
     mp = out / MANIFEST
     mp.write_text(json.dumps(man, indent=1, sort_keys=True))
     publish.append({"as": MANIFEST, "path": str(mp)})
-    (out / "publish.json").write_text(json.dumps(publish, indent=1))
+    (top / "publish.json").write_text(json.dumps(publish, indent=1))
     return man
 
 
@@ -155,7 +213,7 @@ def _manifest_in(folder: pathlib.Path) -> dict | None:
 
 def verify(pack_dir, read_dir) -> list:
     """Problems found comparing the files read back from the snapshots artifact with the ones packed ([] = identical)."""
-    pack_dir, read_dir = pathlib.Path(pack_dir), pathlib.Path(read_dir)
+    pack_dir, read_dir = pathlib.Path(pack_dir) / SITE, pathlib.Path(read_dir)
     man = json.loads((pack_dir / MANIFEST).read_text())
     bad = []
     for name, meta in sorted(man["files"].items()):
@@ -196,7 +254,7 @@ def unpack(from_dir, out_dir) -> dict:
 def receipt(pack_dir, out_dir, slot: str, issues: list, now=None) -> dict:
     """The run's small record (runs/snapshot-<date>-<slot>) and its writes file."""
     now = now or cal.now_pt()
-    pack_dir, out = pathlib.Path(pack_dir), pathlib.Path(out_dir)
+    pack_dir, out = pathlib.Path(pack_dir) / SITE, pathlib.Path(out_dir)
     man = json.loads((pack_dir / MANIFEST).read_text()) if (pack_dir / MANIFEST).is_file() else {}
     did = f"snapshot-{now.date().isoformat()}-{slot}"
     issues = [str(x) for x in issues if str(x).strip()] + [f"Snapshot: {p}" for p in (man.get("problems") or [])[:5]]
@@ -249,9 +307,9 @@ def main(argv=None):
               f"(+ {MANIFEST}); problems: {len(man['problems'])}.")
         for s, cols in man["spaces"].items():
             print(f"  {s}: " + ", ".join(f"{c} {v['docs']}" for c, v in cols.items()))
-        print(f"PUBLISH these {len(pub)} files to the snapshots artifact, each at its \"as\" path, keeping every other "
-              f"file there (the list is also in {a.out}/publish.json):")
-        print(json.dumps(pub, separators=(",", ":")))
+        print(f"PUBLISH to the snapshots artifact {SNAPSHOTS_URL}: the page {a.out}/{SITE}/index.html with its {len(pub)} "
+              f"supporting files, which are everything else under {a.out}/{SITE} (each at its path relative to that folder; "
+              f"they are also listed with their \"as\" paths in {a.out}/publish.json).")
         return 0
     if a.cmd == "verify":
         bad = verify(a.pack, a.read)

@@ -39,7 +39,10 @@ def test_a_snapshot_packs_every_document_into_plain_files_and_unpacks_to_the_sam
     assert pub[-1]["as"] == "manifest.json" and all(pathlib.Path(x["path"]).is_file() for x in pub)
     assert all(x["as"].endswith(".json") for x in pub)                       # plain JSON: no tool refuses it
     out = tmp_path / "back"
-    res = SN.unpack(tmp_path / "pack", out)
+    site = tmp_path / "pack" / "site"
+    assert (site / "index.html").read_text().startswith("<!DOCTYPE html>") and (site / "manifest.json").is_file()
+    assert not (site / "publish.json").exists() and all(str(site) in x["path"] for x in pub)   # only the snapshot is published
+    res = SN.unpack(site, out)
     assert res["docs"] == 45
     for coll in ("config", "alerts", "trades", "learning"):
         assert PF.load_collection(out, coll) == PF.load_collection(st, coll)
@@ -56,7 +59,7 @@ def test_the_read_back_is_checked_file_by_file_even_when_the_tool_renames_the_fi
     rd = tmp_path / "read"
     rd.mkdir()
     for i, name in enumerate(list(man["files"]) + ["manifest.json"]):          # saved under names of the tool's own
-        shutil.copy(tmp_path / "pack" / name, rd / f"blob-{i}.json")
+        shutil.copy(tmp_path / "pack" / "site" / name, rd / f"blob-{i}.json")
     assert SN.verify(tmp_path / "pack", rd) == []
     assert SN.unpack(rd, tmp_path / "back")["docs"] == 45                      # and such a folder unpacks too
     victim = next(rd.glob("blob-0.json"))
