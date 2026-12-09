@@ -114,8 +114,8 @@ the journal and the summary by itself; the prompt now also puts them in the Lear
 Rollout (update_trigger, exact text of ops/generated):
 - [x] preclose          trig_015vu682N2v147NyT2kAdSLJ (10:29 AM)
 - [x] backup preclose   trig_01G67H8Efdaw2V1wPGevQH4X (10:32 AM)
-- [ ] preclose_late     trig_01Jn4J2BQ1M2BHgeEhK8skyc
-- [ ] postclose         trig_01VJiBMjH2dJJnBrAaTr9BcX
+- [x] preclose_late     trig_01Jn4J2BQ1M2BHgeEhK8skyc (1:16 PM)
+- [x] postclose         trig_01VJiBMjH2dJJnBrAaTr9BcX (1:17 PM)
 - [ ] backup postclose  trig_01PY6eHAikqDnNCUU4QR2q51
 - [ ] premarket         trig_01BC6UyGsrA3mesQsU6pFbRP
 - [ ] backup premarket  trig_01WA17hiGscrK1sLsnnpwjEW
