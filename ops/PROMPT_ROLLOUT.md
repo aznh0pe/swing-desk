@@ -109,3 +109,9 @@ the journal and the summary by itself; the prompt now also puts them in the Lear
 "23/5 trading watch" heading) and in the final message (nine lines at most, one for the 23/5 watch).
 - [x] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (12:36 PM PT, ops/generated/learning.md; model unchanged)
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (12:38 PM PT, ops/generated/backup_learning.md; model unchanged)
+
+## Dec 9, 2026 (10:50 AM): engine fallback 1b uses git, not add_repo
+Scheduled runs lost the add_repo tool (found by the Dec 8 probes), so setup step 1b could never work: a run whose
+dashboard copy of the engine failed to load had no second way to get it. 1b now clones the public repo's main
+branch with git (git already works in every run: the data branch is cloned that way), tested from the chat: same
+engine fingerprint as the dashboard copy. Only the 1b lines changed, in every generated prompt.
