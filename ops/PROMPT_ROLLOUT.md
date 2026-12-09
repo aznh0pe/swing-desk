@@ -111,6 +111,24 @@ the journal and the summary by itself; the prompt now also puts them in the Lear
 - [x] backup learning trig_01GShKJnc3qaLTWHnZzqHg7o (12:38 PM PT, ops/generated/backup_learning.md; model unchanged)
 
 ## Dec 9, 2026 (10:50 AM): engine fallback 1b uses git, not add_repo
+Rollout (update_trigger, exact text of ops/generated):
+- [x] preclose          trig_015vu682N2v147NyT2kAdSLJ (10:29 AM)
+- [x] backup preclose   trig_01G67H8Efdaw2V1wPGevQH4X (10:32 AM)
+- [ ] preclose_late     trig_01Jn4J2BQ1M2BHgeEhK8skyc
+- [ ] postclose         trig_01VJiBMjH2dJJnBrAaTr9BcX
+- [ ] backup postclose  trig_01PY6eHAikqDnNCUU4QR2q51
+- [ ] premarket         trig_01BC6UyGsrA3mesQsU6pFbRP
+- [ ] backup premarket  trig_01WA17hiGscrK1sLsnnpwjEW
+- [ ] weekend           trig_01XGcnEVgDkEYRGBoFe9xijx
+- [ ] backup weekend    trig_01TYGCAK2FcGJmaF9wXMKPLE
+- [ ] manual            trig_01812Le9m7LTp5vm9HhfZSvN
+- [ ] halfday Dec 24    trig_01KsB1UAjVRRvPmyWFLo6BgE (preclose_halfday.md)
+- [ ] halfday Nov 26 27 trig_019TKNKsiyfCcdzQYzZVekaf (preclose_halfday.md)
+- [ ] learning          trig_01V9Hsf7VTMtsod6AoHQnyiP
+- [ ] backup learning   trig_01GShKJnc3qaLTWHnZzqHg7o
+- [ ] weekly            trig_01QZiuM65EDHm187zYcSY7Kk
+- [ ] backup weekly     trig_01XCwqgr1TMFQuHDDY1drXFa
+- [ ] checks            trig_01LV85frrsewQRx3WawwkKNV
 Scheduled runs lost the add_repo tool (found by the Dec 8 probes), so setup step 1b could never work: a run whose
 dashboard copy of the engine failed to load had no second way to get it. 1b now clones the public repo's main
 branch with git (git already works in every run: the data branch is cloned that way), tested from the chat: same
