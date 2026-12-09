@@ -126,7 +126,7 @@ Rollout (update_trigger, exact text of ops/generated):
 - [x] halfday Nov 26 27 trig_019TKNKsiyfCcdzQYzZVekaf (preclose_halfday.md, 1:27 PM)
 - [ ] learning          trig_01V9Hsf7VTMtsod6AoHQnyiP
 - [ ] backup learning   trig_01GShKJnc3qaLTWHnZzqHg7o
-- [ ] weekly            trig_01QZiuM65EDHm187zYcSY7Kk
+- [x] weekly            trig_01QZiuM65EDHm187zYcSY7Kk (1:28 PM)
 - [ ] backup weekly     trig_01XCwqgr1TMFQuHDDY1drXFa
 - [x] checks            trig_01LV85frrsewQRx3WawwkKNV (1:27 PM)
 Scheduled runs lost the add_repo tool (found by the Dec 8 probes), so setup step 1b could never work: a run whose
