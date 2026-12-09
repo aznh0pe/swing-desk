@@ -127,7 +127,7 @@ Rollout (update_trigger, exact text of ops/generated):
 - [ ] learning          trig_01V9Hsf7VTMtsod6AoHQnyiP
 - [ ] backup learning   trig_01GShKJnc3qaLTWHnZzqHg7o
 - [x] weekly            trig_01QZiuM65EDHm187zYcSY7Kk (1:28 PM)
-- [ ] backup weekly     trig_01XCwqgr1TMFQuHDDY1drXFa
+- [x] backup weekly     trig_01XCwqgr1TMFQuHDDY1drXFa (1:29 PM)
 - [x] checks            trig_01LV85frrsewQRx3WawwkKNV (1:27 PM)
 Scheduled runs lost the add_repo tool (found by the Dec 8 probes), so setup step 1b could never work: a run whose
 dashboard copy of the engine failed to load had no second way to get it. 1b now clones the public repo's main
