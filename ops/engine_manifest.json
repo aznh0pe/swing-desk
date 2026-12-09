@@ -1,5 +1,5 @@
 {
- "fingerprint": "9ab4b81c42eb",
+ "fingerprint": "7d6bb9b11b35",
  "files": [
   "engine/__init__.py",
   "engine/archive.py",
@@ -29,6 +29,7 @@
   "engine/scan.py",
   "engine/selection_study.py",
   "engine/sessions.py",
+  "engine/snapshot.py",
   "engine/storage.py",
   "engine/strategies.py",
   "engine/vault.py",
@@ -72,6 +73,7 @@
   "engine/scan.py.txt",
   "engine/selection_study.py.txt",
   "engine/sessions.py.txt",
+  "engine/snapshot.py.txt",
   "engine/storage.py.txt",
   "engine/strategies.py.txt",
   "engine/vault.py.txt",

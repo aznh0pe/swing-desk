@@ -57,6 +57,8 @@ def test_every_page_of_every_task_stays_far_under_the_size_that_was_refused():
 
 def test_the_collections_that_grow_every_day_are_never_exported_whole():
     for task in EX.TASKS:
+        if task == "snapshot":          # Dec 8, 2026: the file copy is the one export that is whole on purpose (in pages)
+            continue
         calls, marker = _calls(task)
         for action, coll, q, note in calls:
             if coll in ("alerts", "scans"):

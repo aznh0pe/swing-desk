@@ -29,7 +29,7 @@ from . import calendar as cal
 PAGE = {"alerts": 300,            # about 3.5 KB each: about 1 MB a page
         "scans": 5,               # up to 240 KB each (scan.DOC_LIMIT): 1.2 MB a page at worst
         "research_results": 60, "research": 200, "strategy": 5, "learning": 5,   # strategy/params, strategy/backtest and learning/lessons are 100-170 KB each
-        "runs": 100, "journal": 10, "archive": 8, "docs": 5,   # archive parts are under 150 KB
+        "runs": 100, "journal": 10, "archive": 8, "docs": 5, "lessons": 5,   # archive parts and lesson documents are under 150 KB
         "trades": 500, "ledger": 500}     # under 1 KB each (Dec 1, 2026: about 1,000 a year; 50 a page made every scan's export grow)
 DEFAULT_PAGE = 50
 ALERTS_DAYS = 60          # alerts a run reads: open orders, fills, withdrawals and graded results all fall well inside
@@ -56,6 +56,9 @@ TASKS = {
     "housekeeping": {"old_scans": KEEP_SCAN_DAYS, "list": ["runs"], "old_alerts": ARCHIVE_ALERTS_DAYS,
                      "old_journal": JOURNAL_KEEP_DAYS, "research_index": True, "vault": True},
     "docs": {"list": ["docs"], "digests": True},
+    # Dec 8, 2026: every collection whole, for the file copy of the database (engine/snapshot.py); "lessons" may be empty
+    "snapshot": {"list": ["config", "trades", "ledger", "strategy", "learning", "lessons", "research", "research_results",
+                          "journal", "docs", "archive", "alerts", "scans", "runs"], "vault_all": True},
     # Dec 4, 2026 (the owner: everything that needs him goes to the Swing Desk chat): the attention digest reads the last
     # two days of runs, two weeks of alerts, the receipts and four small learning documents (engine/attention.py)
     "attention": {"list": ["config", "runs"], "alerts_days": 14, "scans_days": 2, "journal_days": 4,
@@ -153,6 +156,13 @@ def plan(task: str, artifact: str, out: str, today: dt.date | None = None) -> tu
                          f'out_dir "{vdir}" ({what}, not the dashboard: the archive documents written there in the last '
                          f'{VT.RECENT_DAYS} days, so housekeeping deletes only what it finds saved, {PAGING}; {HALVE}; '
                          'if the vault has none yet, go on)')
+    if spec.get("vault_all"):                    # Dec 8, 2026: the current vault whole, for the file copy
+        from . import vault as VT
+        v = VT.active(today)[0]
+        for coll in ("meta", "archive"):
+            calls.append(f'ArtifactData action "list" on url {v["url"]}, collection "{coll}", '
+                         f'query {json.dumps({"limit": PAGE["archive"]}, separators=(", ", ": "))}, out_dir "{out}/vault" '
+                         f'(the VAULT, not the dashboard: every document of its "{coll}" collection, {PAGING}; {HALVE})')
     return calls, marker
 
 

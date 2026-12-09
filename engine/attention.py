@@ -508,6 +508,13 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
 
     runs = run_states(scans, journal, day, now)
     opn, fixed = run_problems(scans, journal, receipts)
+    try:                                    # Dec 8, 2026: the file copy of the database must stay fresh
+        from . import snapshot as SN
+        stale = SN.stale_problem(receipts, now)
+        if stale:
+            opn.append({"key": _key("snapshot", day), "run": "State snapshot", "doc": None, "text": stale})
+    except Exception:   # noqa: BLE001
+        pass
     watch, reviewed = watch_lines(journal, now)
     for x in (watch if reviewed else []):   # today's reading that could not be made says so for the chat to fix
         if "Tell Claude in the Swing Desk chat" in x:
