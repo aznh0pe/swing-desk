@@ -518,10 +518,25 @@ def test_principles_stay_bounded(tmp_path):
 def test_a_document_that_moves_its_own_overflow_out_is_not_projected_to_the_limit(tmp_path):
     """Dec 7, 2026: the review said learning/lessons (144 KB) would reach the limit in 13 days, but at
     lessons.ROLL_AT its older lessons move to learning/lessons_NNN. Reported only at 70%: the move failed."""
-    assert ST.CAPPED_DOCS["learning/lessons"] == LS.ROLL_AT
+    assert ST.CAPPED_DOCS["learning/lessons"][0] == LS.ROLL_AT
     hist = [{"d": "2026-12-01", "b": 5_000_000, "n": 900, "big": {"learning/lessons": 90_000}}]
     st = _state(tmp_path)
     _doc(st, "learning", "lessons", pad="x" * 144_000)                                     # +54 KB in 14 days
     assert not [w for w in ST.report(st, {"history": hist}, NOW)[2] if "learning/lessons" in w]
     _doc(st, "learning", "lessons", pad="x" * 185_000)                                     # past 70%: the roll failed
     assert [w for w in ST.report(st, {"history": hist}, NOW)[2] if "learning/lessons is 185 KB" in w]
+
+
+
+def test_the_parameters_document_is_kept_under_its_split_line_by_the_review_so_it_is_not_a_storage_alarm(tmp_path):
+    """Dec 8, 2026: the review said strategy/params was 182 KB (71%) and would reach the limit in 22 days, but the
+    daily review re-bases it past bigdoc.PARAMS_SPLIT_AT. Reported only when it is 10% past that line."""
+    from engine import bigdoc as BD
+    assert ST.CAPPED_DOCS["strategy/params"][0] == BD.PARAMS_SPLIT_AT
+    hist = [{"d": "2026-12-01", "b": 5_000_000, "n": 900, "big": {"strategy/params": 145_000}}]
+    st = _state(tmp_path)
+    _doc(st, "strategy", "params", pad="x" * 182_000)
+    assert not [w for w in ST.report(st, {"history": hist}, NOW)[2] if "strategy/params" in w]
+    _doc(st, "strategy", "params", pad="x" * 225_000)                                     # the re-base did not run
+    w = [w for w in ST.report(st, {"history": hist}, NOW)[2] if "strategy/params" in w]
+    assert w and "above the 200 KB it keeps itself under" in w[0] and "that move did not run" in w[0]

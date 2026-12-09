@@ -40,9 +40,13 @@ FITTED_DOCS = ("strategy/backtest_detail_", "strategy/params_detail_", "archive/
 #                                                       (engine.bigdoc, engine.housekeep)
 # Dec 7, 2026: a document that moves its own overflow out at a set size never reaches the limit by growing, so its
 # growth is not projected (the Dec 7 review said learning/lessons would reach the limit in 13 days, but at 150 KB its
-# older lessons move to learning/lessons_NNN, engine/lessons.py). It is still reported at WARN_DOC of the limit:
-# that would mean the move failed.
-CAPPED_DOCS = {"learning/lessons": 150_000}
+# older lessons move to learning/lessons_NNN, engine/lessons.py). Dec 8: the same for strategy/params, which the daily
+# review re-bases into a main document and detail documents past 200 KB (engine/bigdoc.py PARAMS_SPLIT_AT); the
+# review said it was 182 KB (71%) and would reach the limit in 22 days. Such a document is reported only when it is
+# CAPPED_SLACK above the size it keeps itself under, which means its own move did not run.
+CAPPED_DOCS = {"learning/lessons": (150_000, "older lessons move to learning/lessons_NNN"),
+               "strategy/params": (200_000, "the daily review splits it into a main document and detail documents")}
+CAPPED_SLACK = 1.10
 
 
 def doc_bytes(doc) -> int:
@@ -121,7 +125,14 @@ def report(state_dir, prev: dict | None, now=None) -> tuple[dict, str, list]:
     for path, b in big.items():
         ref = _rate(history, today, lambda h, p=path: (h.get("big") or {}).get(p))
         per_day = (b - ref[1]) / max(1, (today - ref[0]).days) if ref else None
-        days = (DOC_SAFE - b) / per_day if per_day and per_day > 0 and path not in CAPPED_DOCS else None
+        if path in CAPPED_DOCS:
+            cap, how = CAPPED_DOCS[path]
+            if b > cap * CAPPED_SLACK:
+                warnings.append(f"Storage: {path} is {b / 1000:.0f} KB of the 256 KB one document may hold "
+                                f"({100 * b / DOC_LIMIT:.0f}%), above the {cap / 1000:.0f} KB it keeps itself under ({how}): "
+                                "that move did not run. Tell Claude in the Swing Desk chat.")
+            continue
+        days = (DOC_SAFE - b) / per_day if per_day and per_day > 0 else None
         if b >= WARN_DOC * DOC_LIMIT or (days is not None and days <= WARN_DOC_DAYS):
             when = f"; at its recent growth it reaches the limit in about {max(0, int(days))} days" if days is not None else ""
             warnings.append(f"Storage: {path} is {b / 1000:.0f} KB of the 256 KB one document may hold "
