@@ -529,7 +529,7 @@ function latestMarks() {
 // session a later check never softens an earlier one (the engine carries it), and the next pre-market check
 // re-judges every open position. (Nov 13: the 2:07 PM post-close scan belongs to Monday's session and checked only
 // new setups, so a same-session rule hid Friday's ILMN caution although nothing had re-checked ILMN.)
-const NEWS_SEV = { caution: 1, avoid: 2 };
+const NEWS_SEV = { caution: 1, hold: 1, avoid: 2, sell: 3 };
 const NEWS_FROM = /\s*\(from the [^()]* news check\)\s*$/;
 function positionNews(t) {
   const tk = String(t.ticker || "").toUpperCase(), of = (sc) => (sc.position_news || []).find((n) => String(n.ticker || "").toUpperCase() === tk);
@@ -560,7 +560,7 @@ function positionNewsStatus(t) {
 }
 function newsStatusLine(t) {
   const n = positionNewsStatus(t);
-  if (!n || n.status === "caution" || n.status === "avoid") return "";
+  if (!n || ["caution", "avoid", "hold", "sell"].includes(n.status)) return "";
   const when = dtShort(n.at);
   if (n.status === "clean") return `<div class="small" data-news-status="clean"><span class="pill good">News read</span> Headlines through ${esc(dShort(n.through))}: nothing material${n.note ? ` (newest: ${esc(n.note)})` : ""} · ${when} check</div>`;
   if (n.status === "etf") return `<div class="small muted" data-news-status="etf">ETF: no company news to read (market risk only).</div>`;
@@ -575,15 +575,17 @@ const NV_ICON = {
   ok: '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 1.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Zm3.6 5.4a.9.9 0 0 0-1.3.1l-3.3 4.2-1.6-1.6a.9.9 0 1 0-1.3 1.3l2.3 2.3c.4.4 1 .3 1.3-.1l4-5a.9.9 0 0 0-.1-1.2Z"/></svg>',
   stop: '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 1.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Zm0 4a.9.9 0 0 0-.9.9v4.2a.9.9 0 0 0 1.8 0V6.4a.9.9 0 0 0-.9-.9Zm0 7.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>',
 };
+// Dec 9, 2026 (owner's standing order): on a stock he holds, the news check ends in the desk's own call, SELL or
+// HOLD, never a flag left for him to judge. Older scans' caution / avoid on a position read as HOLD.
 const NV_TEXT = {
-  caution: { main: "Doesn't break the trade: the plan is unchanged.", act: "Nothing changes: keep following the status above, and read the news before deciding anything else." },
-  avoid: { main: "Material company news. Plan unchanged: keep holding.", act: "The stop, target and time stop still apply. Sell early only if you decide the news changes the trade." },
+  hold: { main: "Desk call: HOLD. The news doesn't break the trade.", act: "Keep holding: the stop, target and time stop still apply. The desk says SELL here if a later check finds otherwise." },
+  sell: { main: "Desk call: SELL. Big negative news breaks the trade.", act: "Cancel the bracket (stop and target), then sell as the instruction above says, and record the sale." },
 };
 function newsBlock(n, inList) {
-  const v = n.verdict === "avoid" ? "avoid" : "caution", tx = NV_TEXT[v];
-  return `<div class="nv nv-${v}" role="note" data-pos-news="${v}">
-    <div class="nv-top"><span class="nv-badge">${NV_ICON[v]}${v === "avoid" ? "News to review" : "Caution"}</span><span class="nv-src">News check · ${dtShort(n.at)}</span></div>
-    <div class="nv-main">${v === "avoid" ? NV_ICON.stop : NV_ICON.ok}<span>${esc(tx.main)}</span></div>
+  const v = n.verdict === "sell" ? "sell" : "hold", tx = NV_TEXT[v], cls = v === "sell" ? "avoid" : "caution";
+  return `<div class="nv nv-${cls}" role="note" data-pos-news="${v}">
+    <div class="nv-top"><span class="nv-badge">${NV_ICON[cls]}${v === "sell" ? "Desk call: Sell" : "Desk call: Hold"}</span><span class="nv-src">News check · ${dtShort(n.at)}</span></div>
+    <div class="nv-main">${v === "sell" ? NV_ICON.stop : NV_ICON.ok}<span>${esc(tx.main)}</span></div>
     <div class="nv-why"><b>What it found</b>${esc(n.reason)}.</div>
     ${inList ? "" : `<div class="nv-do">${esc(tx.act)}</div>`}
   </div>`;
@@ -1264,13 +1266,13 @@ function positionActions() {
     .filter(({ st, news }) => st.code !== "HOLD" || news);
 }
 function posActionCard({ t, m, st, news }) {
-  const lvl = st.code === "HOLD" ? (news?.verdict === "avoid" ? "alert" : "info") : st.tone === "good" ? "good" : st.tone === "act" ? "info" : "alert";
+  const lvl = st.code === "HOLD" ? (news?.verdict === "sell" ? "alert" : "info") : st.tone === "good" ? "good" : st.tone === "act" ? "info" : "alert";
   const held = heldDays(t), maxH = num(t.max_hold) || 7, pnl = posPnl(t, m);
   const btn = st.code === "RAISE_STOP" && st.new_stop != null
     ? `<button class="btn primary small" type="button" data-act="cardstop" data-tid="${esc(t.id)}" data-px="${st.new_stop.toFixed(2)}">Stop moved to ${px(st.new_stop)}</button>`
     : st.code === "HOLD" ? `<button class="btn small" type="button" data-act="gopos" data-tid="${esc(t.id)}">Open the position</button>`
     : `<button class="btn primary small" type="button" data-act="gopos" data-tid="${esc(t.id)}">Record the sale</button>`;
-  return `<div class="act ${lvl}" data-pos-action="${esc(t.id)}"><div class="tk">${esc(t.ticker)}</div><div><div class="what">${esc(st.label)}${news?.verdict === "avoid" ? " · REVIEW THE NEWS" : ""}</div>
+  return `<div class="act ${lvl}" data-pos-action="${esc(t.id)}"><div class="tk">${esc(t.ticker)}</div><div><div class="what">${esc(st.label)}${news?.verdict === "sell" && st.code !== "NEWS_SELL" ? " · DESK CALL: SELL" : ""}</div>
     ${news ? newsBlock(news, true) : ""}
     ${st.detail ? `<div class="why">${hiCaution(st.detail)}</div>` : ""}${st.note ? `<div class="why"><b>${esc(st.note)}</b></div>` : ""}
     <div class="small muted">${m.scan_at ? `${esc(modeLabel(m.scan_mode))} scan ${dtShort(m.scan_at)}` : "Not scanned yet"} · last ${px(m.last)} · P&L ${pnl !== null ? pnlHtml(pnl) : "–"} · day ${esc(Math.min(held, maxH))} of ${esc(maxH)}${actSize({ trade_id: t.id })}</div></div>

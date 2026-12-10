@@ -10,6 +10,10 @@ Pre-market scans (today's orders and open positions):
 * avoid on a pending order   -> CANCEL: the order is withdrawn on the dashboard
 * caution on a pending order -> CAUTION line, order kept
 * avoid / caution on an open position -> REVIEW line
+Open positions (Dec 9, 2026: the news call on a held stock is the desk's, never the owner's):
+* sell -> the desk's SELL: an exit alert, the position's status says when to sell, the card shows it
+* hold -> the desk's HOLD: news noted, the plan stays (caution / avoid on a position are read as hold)
+On a new setup, sell counts as avoid and hold as caution; on a pending order, sell cancels it.
 Then re-ranks, refreshes the alert overlay (alerts that already exist on the dashboard), the
 digest, the scan document, the Scan-now progress record and writes.json so everything agrees.
 """
@@ -27,7 +31,7 @@ from .portfolio import load_state
 from . import calendar as cal
 
 
-VERDICT_RE = re.compile(r"^\s*(clean|caution|avoid|unverified)\s*(?:@\s*(\d{4}-\d{2}-\d{2}))?\s*$", re.IGNORECASE)
+VERDICT_RE = re.compile(r"^\s*(clean|caution|avoid|unverified|hold|sell)\s*(?:@\s*(\d{4}-\d{2}-\d{2}))?\s*$", re.IGNORECASE)
 
 
 def _verdicts(news: list[str], today: dt.date | None = None) -> tuple[dict, dict]:
@@ -67,7 +71,7 @@ def _verdicts(news: list[str], today: dt.date | None = None) -> tuple[dict, dict
     return out, through
 
 
-SEVERITY = {"clean": 0, "unverified": 0, "caution": 1, "avoid": 2}
+SEVERITY = {"clean": 0, "unverified": 0, "hold": 1, "caution": 1, "avoid": 2, "sell": 3}
 POSITION_NEWS_ISSUE = "News not verified on open position"
 POSITION_NEWS_FRESH_DAYS = 7
 # Version of the verdict rules in the scan prompts. Verdicts given under older rules are not carried
@@ -145,7 +149,7 @@ def prior_verdicts(state: dict | None, session_day) -> dict:
             # the next pre-market check re-judges it, and that carried copy must not stop the re-check clearing it
             if str(x.get("found_session") or sc.get("session_day")) != str(session_day):
                 continue
-            if x.get("ticker") and x.get("verdict") in ("caution", "avoid"):
+            if x.get("ticker") and x.get("verdict") in ("caution", "avoid", "hold", "sell"):
                 found.append((x["ticker"], x["verdict"], x.get("reason") or "notable news"))
         for tk, kind, note in found:
             tk = str(tk).upper()
@@ -205,7 +209,7 @@ def carried_position_news(state: dict | None, held) -> list[dict]:
             if not x and tk not in checked:
                 continue
             done.add(tk)
-            if not x or x.get("verdict") not in ("caution", "avoid"):
+            if not x or x.get("verdict") not in ("caution", "avoid", "hold", "sell"):
                 continue  # re-checked and nothing found
             reason = str(x.get("reason") or "notable news").strip()
             found_at, found_session = x.get("found_at"), x.get("found_session")
@@ -256,6 +260,7 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
             kept.append(e)
             continue
         kind, note = v
+        kind = {"sell": "avoid", "hold": "caution"}.get(kind, kind)
         is_tu = bool(e.get("topup_note")) or e.get("grade_kind") == "topup"
         if kind == "avoid":
             dropped.append({"ticker": e["ticker"], "reason": note or "news risk", "topup": is_tu})
@@ -288,7 +293,7 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
         if v[0] in ("clean", "unverified"):
             continue
         kind, note = v
-        if kind == "avoid":
+        if kind in ("avoid", "sell"):
             c.update(verdict="cancel", text=f"News: {note or 'material news'}. Cancel today's order.")
         elif c.get("verdict") != "cancel":
             c.update(verdict="caution", text=f"News: {note or 'notable news'}. Check it before letting the order fill.")
@@ -297,16 +302,29 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
     for pos in scan.get("positions") or []:
         tk = str(pos.get("ticker", "")).upper()
         v = verdicts.get(tk)
-        if v and v[0] in ("avoid", "caution"):
+        if v and v[0] in ("avoid", "caution", "hold", "sell"):
+            kind_ = "sell" if v[0] == "sell" else "hold"   # a held stock gets the desk's call, never a flag
             old = carried.get(tk)
-            same = old if old and old.get("verdict") == v[0] else {}
-            pos_news.append({"ticker": pos["ticker"], "verdict": v[0], "reason": v[1] or "material news",
+            same = old if old and old.get("verdict") == kind_ else {}
+            pos_news.append({"ticker": pos["ticker"], "verdict": kind_, "reason": v[1] or "material news",
                              "found_at": same.get("found_at") or scan.get("started_at"),
                              "found_session": str(same.get("found_session") or scan.get("session_day"))})
         elif v is None and tk in carried:
             pos_news.append(carried[tk])  # not checked in this run: what an earlier check found stays
     if pos_news or carried:
         scan["position_news"] = pos_news
+    from .monitor import apply_news_sell, clear_news_sell
+    from .scan import signal_counts
+    sells = {str(x.get("ticker", "")).upper(): x for x in pos_news if x.get("verdict") == "sell"}
+    changed = False
+    for p_ in scan.get("positions") or []:
+        tk_ = str(p_.get("ticker", "")).upper()
+        if tk_ in sells:
+            changed |= apply_news_sell(p_, sells[tk_].get("reason"), scan.get("mode"))
+        elif tk_ in verdicts:   # this run checked it again and did not call SELL
+            changed |= clear_news_sell(p_)
+    if changed:
+        scan.setdefault("counts", {}).update(signal_counts(scan.get("positions") or []))
     # every open position's news status for this run (the email prints it under each position, the dashboard on
     # its card): read through a date, not verified, an ETF, or not checked by this run
     names = scan.get("news_names") or {}
@@ -476,12 +494,22 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
     chunks = [flat[i:i + 45] for i in range(0, len(flat), 45)]
     (out / "writes.json").write_text(json.dumps(chunks, indent=1))
     missing = [t for t in plan_tk if t not in verdicts]
+    # Dec 9, 2026: a held stock gets the desk's call, HOLD or SELL. A caution or avoid on one is sent back.
+    held_tk = {str(p_.get("ticker", "")).upper() for p_ in scan.get("positions") or []}
+    raw_kind = {str(a.split("=", 1)[0]).strip().upper(): (a.split("=", 1)[1].split("@")[0].split(":")[0].strip().lower()
+                                                          if "=" in a else "") for a in news or []}
+    no_call = [t for t in plan_tk if t in held_tk and raw_kind.get(t) in ("caution", "avoid")]
     res = {"kept": len(kept), "dropped": dropped, "writes": len(flat), "headline": email_headline(scan),
             "withdrawn": sum(1 for v in (scan.get("alert_updates") or {}).values() if v.get("withdrawn"))}
     if missing:
         res["NEWS_CHECK_MISSING"] = (f"These tickers in news_plan.json have no news verdict yet: {' '.join(missing)}. Check "
                                      "each one with its queries from news_plan.json, then run this command again with all "
                                      "verdicts (earlier ones included). A ticker with no dated headline gets TICKER=unverified:<why>.")
+    if no_call:
+        from .scan import POSITION_CALL
+        res["NEWS_CHECK_MISSING"] = ((res.get("NEWS_CHECK_MISSING", "") + " ").lstrip() +
+                                     f"{' '.join(no_call)}: open position, so caution or avoid is not an answer. "
+                                     + POSITION_CALL + " Run this command again with every verdict (earlier ones included).")
     unv = [t for t in plan_tk if t in verdicts and verdicts[t][0] == "unverified"]
     if unv:
         deep = {i["ticker"]: i["queries"] for i in plan["items"] if i.get("deep") and i["ticker"] in unv}

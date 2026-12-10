@@ -261,3 +261,41 @@ def check_trade(tr: dict, ind: dict, mode: str, earnings: dict, premarket, P: di
             "unrealized": _f(unreal), "unrealized_pct": _f((last / entry - 1) * 100 if entry else 0, 2),
             "days_held": int(days_held), "days_left": int(days_left), "max_hold": max_hold,
             "sma5": _f(sma5), "sma10": _f(sma10), "atr": _f(atr), "pm_last": _f(pm_last), "signals": sigs}
+
+
+# Dec 9, 2026, the owner's standing order: the news check on a held position is the desk's call, never his. When it
+# finds a big negative catalyst the desk decides SELL and the alert, the position's status and the dashboard card
+# all say so. Fills already on record (stop or target reached, a gap through either) stay first: they already
+# closed the trade or will at the open.
+NEWS_SELL_KEEP = {"CHECK", "CONFIRM", "STOP_HIT", "TARGET_HIT", "GAP_BELOW_STOP", "GAP_ABOVE_TARGET"}
+
+
+def apply_news_sell(pos: dict, reason: str, mode: str, close_label: str = "1:00 PM PT") -> bool:
+    """Turn the desk's news SELL call into this position's instruction and an exit signal. Returns True if applied."""
+    st_ = pos.get("status") or {}
+    if st_.get("code") in NEWS_SELL_KEEP:
+        return False
+    pre = mode == "preclose"
+    when = "close" if pre else "open"
+    label = (f"SELL AT TODAY'S CLOSE (before {close_label}): NEWS" if pre else "SELL AT THE OPEN: NEWS")
+    reason = (reason or "material negative company news").strip().rstrip(".")
+    text = (f"The desk's news call is SELL: {reason}. That breaks the trade's case, so the plan's exits no longer "
+            f"decide it. Cancel the bracket (stop and target), then sell {'before the close' if pre else 'at the open'} "
+            "and record the sale on its dashboard card.")
+    if st_.get("code") != "NEWS_SELL":   # what the plan said before the call, so a later HOLD call can restore it
+        pos["status_plain"] = dict(st_)
+    sigs = [g for g in pos.get("signals") or [] if g.get("code") != "NEWS_SELL"]
+    sigs.append({"code": "NEWS_SELL", "level": "alert", "action": "SELL AT CLOSE" if pre else "SELL AT OPEN",
+                 "urgency": "close" if pre else "open", "text": text})
+    pos["signals"] = sigs
+    pos["status"] = _st("NEWS_SELL", label, "sell", when, text)
+    return True
+
+
+def clear_news_sell(pos: dict) -> bool:
+    """A newer news check called HOLD: the position goes back to what its plan says."""
+    if (pos.get("status") or {}).get("code") != "NEWS_SELL":
+        return False
+    pos["signals"] = [g for g in pos.get("signals") or [] if g.get("code") != "NEWS_SELL"]
+    pos["status"] = pos.pop("status_plain", None) or _st("HOLD", "KEEP HOLDING", "hold", "none", "Nothing to do today.")
+    return True

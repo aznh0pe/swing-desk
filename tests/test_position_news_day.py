@@ -21,7 +21,8 @@ from engine import calendar as cal  # noqa: E402
 from engine import postprocess as pp  # noqa: E402
 from engine import scan  # noqa: E402
 
-DAY = [  # (when, mode, news given to the news step or None, should the email carry the S01 caution)
+DAY = [  # (when, mode, news given to the news step or None, should the email carry the desk's S01 call)
+    # Dec 9, 2026: on a held stock a caution is the desk's HOLD call (the owner's standing order: the call is the desk's)
     ("2026-11-05 06:22", "premarket", ["S01=caution:a director kept selling shares"], True),
     ("2026-11-05 06:27", "premarket", ["S01=clean"], True),        # a late re-run of the check: never softens it
     ("2026-11-05 07:01", "preclose", None, True),                  # nothing to news-check
@@ -63,8 +64,8 @@ def day(tmp_path_factory):
 def test_every_email_of_the_day_carries_the_news_until_it_is_rechecked(day, i):
     step, expect = day["steps"][i], DAY[i][3]
     pn = [(x["ticker"], x["verdict"]) for x in step["doc"].get("position_news") or []]
-    assert (("S01", "caution") in pn) == expect, (step["when"], pn)
-    assert ("S01 · 🔴 **CAUTION**" in step["digest"]) == expect, step["when"]
+    assert (("S01", "hold") in pn) == expect, (step["when"], pn)
+    assert ("S01 · ✅ **DESK CALL: HOLD**" in step["digest"]) == expect, step["when"]
     if expect:
         x = next(x for x in step["doc"]["position_news"] if x["ticker"] == "S01")
         assert x["found_at"].startswith("2026-11-05T06:22")  # always credited to the check that found it
@@ -98,7 +99,7 @@ def test_the_dashboard_shows_it_after_every_scan_and_drops_it_after_the_recheck(
             page.wait_for_timeout(150)
             news = page.evaluate("() => [...document.querySelectorAll('.pos-card [data-pos-news]')].map((e) => e.innerText)")
             assert not errs, errs
-            seen.append((step["when"], len(news) == 1 and "Caution" in news[0].title() and "6:22 AM" in news[0]))
+            seen.append((step["when"], len(news) == 1 and "Desk Call: Hold" in news[0].title() and "6:22 AM" in news[0]))
             page.close()
         b.close()
     assert [s for _, s in seen] == [d[3] for d in DAY], seen

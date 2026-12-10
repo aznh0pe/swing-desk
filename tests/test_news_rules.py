@@ -132,5 +132,5 @@ def test_news_on_an_open_position_carries_to_later_checks_of_the_session(tmp_pat
     (out / "scan.json").write_text(json.dumps({"scan": scan, "entries": [], "ctx": {}}))
     pp.apply(str(out), ["ILMN=clean"], state_dir=str(tmp_path))
     got = json.loads((out / "scan.json").read_text())["scan"]
-    assert [(x["ticker"], x["verdict"]) for x in got.get("position_news") or []] == [("ILMN", "caution")]
+    assert [(x["ticker"], x["verdict"]) for x in got.get("position_news") or []] == [("ILMN", "hold")]
     assert "from the 6:22 am news check" in got["position_news"][0]["reason"]

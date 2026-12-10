@@ -458,7 +458,7 @@ def test_position_news_from_an_earlier_check_shows_in_every_later_scan(synth, tm
     doc = json.loads((tmp_path / "o" / "scan.json").read_text())["scan"]
     assert [(x["ticker"], x["verdict"]) for x in doc.get("position_news") or []] == [("S01", "caution")]
     digest = (tmp_path / "o" / "digest.md").read_text()
-    assert "S01 · 🔴 **CAUTION** · **Doesn't break the trade: the plan is unchanged.**" in digest
+    assert "S01 · ✅ **DESK CALL: HOLD** · **The news doesn't break the trade: keep holding.**" in digest
     assert "What the Thu Nov 5, 6:22 AM news check found: A director kept selling." in digest and "S99" not in digest
 
 
@@ -480,7 +480,7 @@ def test_position_news_stays_into_the_next_session_until_a_check_looks_again(syn
     now = dt.datetime(2026, 11, 5, 14, 30, tzinfo=cal.PT)
     scan.run("postclose", str(synth), str(st), str(tmp_path / "o"), now=now)
     digest = (tmp_path / "o" / "digest.md").read_text()
-    assert "S01 · 🔴 **CAUTION**" in digest and "What the Thu Nov 5, 6:22 AM news check found" in digest
+    assert "S01 · ✅ **DESK CALL: HOLD**" in digest and "What the Thu Nov 5, 6:22 AM news check found" in digest
     # the next pre-market check looks at S01 again and finds nothing: it goes
     (st / "scans" / "next.json").write_text(json.dumps(
         {"id": "20261106-0518-premarket", "mode": "premarket", "status": "ok", "session_day": "2026-11-06",
@@ -488,13 +488,31 @@ def test_position_news_stays_into_the_next_session_until_a_check_looks_again(syn
     assert pp.carried_position_news(pp.load_state(str(st)), ["S01"]) == []
 
 
-def test_held_position_news_never_reads_like_an_order():
-    """Dec 9, 2026: GPN showed "AVOID" under its news and "KEEP HOLDING" as its status, and the owner asked
-    which one applied. Big news on a held position is news to review; the plan stays in charge."""
-    from engine.scan import news_lines
-    head = news_lines({"ticker": "GPN", "verdict": "avoid", "reason": "takeover talks reported",
+def test_held_position_news_is_the_desks_call():
+    """Dec 9, 2026, the owner's standing order: the news check on a held stock is the desk's call (HOLD or SELL),
+    never a flag left for him. GPN showed "AVOID" next to "KEEP HOLDING" and he had to ask which applied."""
+    from engine.scan import news_lines, EXIT_CODES
+    from engine.monitor import apply_news_sell
+    hold = news_lines({"ticker": "GPN", "verdict": "hold", "reason": "takeover talks reported",
                        "found_at": "2026-12-09T12:26:46-08:00"})[0]
-    assert "AVOID" not in head.upper().replace("NEWS TO REVIEW", "")
-    assert "NEWS TO REVIEW" in head and "keep holding" in head and "stop, target and time stop still apply" in head
+    assert "DESK CALL: HOLD" in hold and "AVOID" not in hold and "keep holding" in hold
+    sell = news_lines({"ticker": "XYZ", "verdict": "sell", "reason": "guidance cut and offering",
+                       "found_at": "2026-12-09T12:26:46-08:00"})[0]
+    assert "DESK CALL: SELL" in sell
+    pos = {"ticker": "XYZ", "signals": [], "status": {"code": "HOLD", "label": "KEEP HOLDING", "tone": "hold"}}
+    assert apply_news_sell(pos, "guidance cut and offering", "preclose")
+    assert pos["status"]["code"] == "NEWS_SELL" and pos["status"]["tone"] == "sell" and "CLOSE" in pos["status"]["label"]
+    assert "NEWS_SELL" in EXIT_CODES and any(g["code"] == "NEWS_SELL" for g in pos["signals"])
+    pos2 = {"ticker": "XYZ", "signals": [], "status": {"code": "HOLD"}}
+    apply_news_sell(pos2, "fraud probe", "postclose")
+    assert pos2["status"]["label"].startswith("SELL AT THE OPEN")
+    filled = {"ticker": "XYZ", "signals": [], "status": {"code": "STOP_HIT"}}
+    assert not apply_news_sell(filled, "x", "preclose") and filled["status"]["code"] == "STOP_HIT"
     page = (__import__("pathlib").Path(__file__).resolve().parent.parent / "dashboard" / "index.html").read_text()
-    assert '"News to review"' in page and "Plan unchanged: keep holding." in page
+    assert "Desk call: HOLD" in page and "Desk call: SELL" in page
+
+
+def test_postprocess_reads_hold_and_sell():
+    from engine import postprocess as PP
+    assert PP.VERDICT_RE.match("sell@2026-12-09") and PP.VERDICT_RE.match("hold")
+    assert PP.SEVERITY["sell"] > PP.SEVERITY["avoid"] > PP.SEVERITY["hold"]

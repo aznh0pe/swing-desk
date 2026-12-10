@@ -827,7 +827,7 @@ def headline(scan_doc: dict) -> str:
 
 # Which position signals mean what for the headline and the email. Every code the monitor can raise is in
 # exactly one group, so nothing about an open position can fall through to "No action needed".
-EXIT_CODES = {"EXIT_RULE", "TIME_STOP", "TREND_BREAK", "EARNINGS", "GAP_BELOW_STOP", "GAP_ABOVE_TARGET"}
+EXIT_CODES = {"EXIT_RULE", "TIME_STOP", "TREND_BREAK", "EARNINGS", "GAP_BELOW_STOP", "GAP_ABOVE_TARGET", "NEWS_SELL"}
 FILL_CODES = {"STOP_HIT", "TARGET_HIT"}
 RAISE_CODES = {"RAISE_STOP"}
 NOTICE_CODES = {"TIME_STOP_NEXT", "MARKET_STRESS"}
@@ -1150,6 +1150,11 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
     pn = carried_position_news(state, [p.get("ticker") for p in positions])
     if pn:
         scan_doc["position_news"] = pn
+        from .monitor import apply_news_sell
+        sells = {str(x.get("ticker", "")).upper(): x for x in pn if x.get("verdict") == "sell"}
+        if any(apply_news_sell(p_, sells[str(p_.get("ticker", "")).upper()].get("reason"), mode)
+               for p_ in positions if str(p_.get("ticker", "")).upper() in sells):
+            scan_doc["counts"].update(signal_counts(positions))
     scan_doc["alert_updates"] = carry_withdrawn(build_overlay(scan_doc, entries, ctx, state.get("alerts")), prev_ov, state, today, done_session)
     digest = make_digest(scan_doc, entries, positions, near, pm_checks, week_aplus, P, now)
     scan_doc["digest"] = digest
@@ -1545,14 +1550,14 @@ def news_lines(x: dict) -> list[str]:
         pass
     core = _NEWS_FROM.sub("", reason).rstrip(". ") or "notable news"
     core = core[0].upper() + core[1:]
-    if x.get("verdict") == "avoid":
-        # Dec 9, 2026: "AVOID" read like a sell order next to "KEEP HOLDING" (the owner asked which it was on GPN).
-        # On a position he holds, a big headline is news to read; the plan is what tells him what to do.
-        head = (f"- {x['ticker']} · 📰 **NEWS TO REVIEW** · **Material company news. Plan unchanged: keep holding.** "
-                "The stop, target and time stop still apply; sell early only if you decide the news changes the trade.")
+    # Dec 9, 2026 (owner's standing order): on a stock he holds, the news check ends in the desk's own call,
+    # SELL or HOLD, never a flag left for him to judge. "AVOID" read like a sell order next to "KEEP HOLDING".
+    if x.get("verdict") == "sell":
+        head = (f"- {x['ticker']} · 🔴 **DESK CALL: SELL** · **Big negative news breaks the trade.** "
+                "See its exit instruction below: cancel the bracket and sell as it says.")
     else:
-        head = (f"- {x['ticker']} · CAUTION · **Doesn't break the trade: the plan is unchanged.** "
-                "Keep following its status below; read the news before deciding anything else.")
+        head = (f"- {x['ticker']} · ✅ **DESK CALL: HOLD** · **The news doesn't break the trade: keep holding.** "
+                "The stop, target and time stop still apply; the desk says SELL here if a later check finds otherwise.")
     return [head, f"    What the {when} found: {core}."]
 
 
@@ -2032,6 +2037,18 @@ def _pm_gap(p: dict):
     return None
 
 
+# Dec 9, 2026, the owner's standing order: on a stock he holds, the news check ends in the desk's own call. The
+# run answers TICKER=hold@... or TICKER=sell@..., never caution or avoid (postprocess asks again if it does).
+POSITION_CALL = ("This is an open position: the verdict is the desk's call, never a flag for the owner. Answer "
+                 "TICKER=sell@YYYY-MM-DD:<reason> when the news is a big negative catalyst that breaks the trade (an "
+                 "earnings miss or guidance cut, an offering or dilution, fraud, accounting or SEC/legal action against "
+                 "the company, a failed FDA, trial or court decision, delisting or bankruptcy risk, a takeover or deal "
+                 "that collapsed, a major customer or contract lost); the desk then tells the owner to sell. Answer "
+                 "TICKER=hold@YYYY-MM-DD:<reason> for everything else: good news (a bid, a takeover approach, an upgrade), "
+                 "routine news, and moves the market or the sector explains. TICKER=clean@... still means nothing "
+                 "material, and TICKER=unverified:<why> no dated headline.")
+
+
 def news_plan(scan_doc: dict, entries: list[dict], n: int = 10) -> dict:
     """Every ticker this run's news check must read, in order, with no cap: open positions (a pre-market gap
     first), orders the pre-market check flagged, orders you marked placed, today's featured orders, then the
@@ -2052,6 +2069,8 @@ def news_plan(scan_doc: dict, entries: list[dict], n: int = 10) -> dict:
         deep = kind in DEEP_KINDS
         items.append({"ticker": tk, "name": nm, "kind": kind, "why": why, "deep": deep,
                       "queries": news_queries(nm, tk, day, deep)})
+        if kind == "position":
+            items[-1]["verdict_rule"] = POSITION_CALL
 
     if scan_doc.get("late_check"):     # 20 minutes after the full check: only the setups that are new since
         entries = [e for e in entries if not e.get("sent_earlier")]
@@ -2078,7 +2097,7 @@ def news_plan(scan_doc: dict, entries: list[dict], n: int = 10) -> dict:
     for tk in news_order(entries, n):
         add(tk, "setup", "featured setup" if tk in feat else "next in line if a featured setup is dropped")
     return {"session_day": str(day), "items": items, "etfs": etfs,
-            "how": (NEWS_HOW)}
+            "how": (NEWS_HOW), **({"open_positions": POSITION_CALL} if any(i["kind"] == "position" for i in items) else {})}
 
 
 def write_news_files(out: pathlib.Path, scan_doc: dict, entries: list[dict]) -> dict:
@@ -2102,7 +2121,7 @@ def news_status_text(st: dict | None) -> str | None:
     k = st.get("status")
     if k == "clean":
         return f"headlines read through {_day(st.get('through'))}: nothing material" + (f" (newest: {st['note']})" if st.get("note") else "") + "."
-    if k in ("caution", "avoid"):
+    if k in ("caution", "avoid", "hold", "sell"):
         return None   # the NEWS ON OPEN POSITIONS section says it in full
     t = NEWS_STATUS_TEXT.get(k)
     if t and k == "unverified" and st.get("note"):

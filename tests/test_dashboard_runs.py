@@ -218,12 +218,12 @@ def test_news_on_an_open_position_shows_on_its_card_and_in_action_needed():
     v = _views(_pos_fixture(), "07:10")
     # the 7:01 scan had no news check; the 6:22 caution still shows, once, with where it came from
     card = v["overview"]["card"]
-    assert len(card) == 1 and "caution" in card[0].lower() and "A director kept selling shares" in card[0]
+    assert len(card) == 1 and "desk call: hold" in card[0].lower() and "A director kept selling shares" in card[0]
     assert "6:22" in card[0] and "from the 6:22 am news check" not in card[0]
-    assert "Doesn't break the trade: the plan is unchanged." in card[0] and "read the news before deciding anything else" in card[0]
+    assert "Desk call: HOLD. The news doesn't break the trade." in card[0] and "The desk says SELL here if a later check finds otherwise" in card[0]
     act = v["alerts"]["act"]
     assert len(act) == 1 and "A director kept selling shares" in act[0]
-    assert "Doesn't break the trade: the plan is unchanged." in act[0] and "KEEP HOLDING" in v["alerts"]["text"]
+    assert "Desk call: HOLD. The news doesn't break the trade." in act[0] and "KEEP HOLDING" in v["alerts"]["text"]
     assert v["badge"] == "1"
 
 
