@@ -89,6 +89,40 @@ def _same(a: str, b: str) -> bool:
     return bool(wa and wb) and len(wa & wb) / max(1, min(len(wa), len(wb))) >= 0.85
 
 
+_NUM = re.compile(r"(?<![\w.])[-+]?\d+(?:[.,]\d+)*%?")
+
+
+def unbacked_numbers(lesson: str, evidence: str) -> list:
+    """Numbers in a lesson that its evidence does not state. Dec 10, 2026: a lesson was saved saying names 5.7%+
+    under their 50-day when the test had used 8%+; the registry is the desk's memory, so a lesson's numbers must
+    match the result it cites before it is saved."""
+    ev = {n.rstrip("%").replace(",", "") for n in _NUM.findall(evidence or "")}
+    out = []
+    for n in _NUM.findall(lesson or ""):
+        k = n.rstrip("%").replace(",", "").lstrip("+")
+        if ("%" in n or "." in k) and k not in ev and k.lstrip("-") not in ev and n not in out:
+            out.append(n)
+    return out
+
+
+def fix(doc: dict, match: str, lesson: str, evidence: str = "", now=None) -> tuple[dict, dict | None]:
+    """(document, the corrected item or None). Corrects the newest lesson that reads like `match`, keeping the
+    wrong text under "was" so the record shows what changed."""
+    now = now or cal.now_pt()
+    lesson = " ".join(str(lesson).split())
+    items = list(doc.get("items", []))
+    for i in range(len(items) - 1, -1, -1):
+        old = items[i]
+        if _norm(match) in _norm(old.get("lesson", "")) or _same(match, old.get("lesson", "")):
+            new = dict(old, lesson=lesson, corrected_at=now.isoformat(timespec="seconds"),
+                       was=(old.get("was") or []) + [old.get("lesson", "")])
+            if evidence:
+                new["evidence"] = " ".join(str(evidence).split())
+            items[i] = new
+            return dict(doc, items=items, updated_at=now.isoformat(timespec="seconds")), new
+    return doc, None
+
+
 def add(doc: dict, topic: str, lesson: str, evidence: str = "", by: str = "daily review", now=None) -> tuple[dict, bool]:
     """(document, added). Refuses an empty lesson and one already on file."""
     now = now or cal.now_pt()
@@ -143,7 +177,10 @@ def check_principles(items) -> list:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["list", "add", "principles", "save-principles"])
+    ap.add_argument("cmd", choices=["list", "add", "fix", "principles", "save-principles"])
+    ap.add_argument("--match", default="", help="fix: words from the lesson to correct")
+    ap.add_argument("--numbers-checked", action="store_true",
+                    help="add/fix: every number in the lesson was checked against the result it comes from")
     ap.add_argument("--file", default=None)
     ap.add_argument("--state", default=None)
     ap.add_argument("--out", default=None)
@@ -202,10 +239,23 @@ def main():
         print(json.dumps({"saved": len(new["items"]), "through": through, "writes": str(out / "writes.json")}))
         return
     if not a.out:
-        ap.error("add needs --out")
-    new, added = add(doc, a.topic, a.lesson, a.evidence, a.by)
+        ap.error(f"{a.cmd} needs --out")
+    miss = unbacked_numbers(a.lesson, a.evidence)
+    if miss and not a.numbers_checked:
+        print(f"LESSON NOT SAVED: these numbers are not in --evidence: {' '.join(miss)}. Check each against the test "
+              "result it comes from, then correct the lesson, or put that result in --evidence, or run again with "
+              "--numbers-checked if they are right.")
+        raise SystemExit(1)
+    if a.cmd == "fix":
+        new, item = fix(doc, a.match, a.lesson, a.evidence)
+        if item is None:
+            print("LESSON NOT FOUND: no lesson on file reads like --match; copy a few words of the wrong lesson.")
+            raise SystemExit(1)
+        added = True
+    else:
+        new, added = add(doc, a.topic, a.lesson, a.evidence, a.by)
     out = pathlib.Path(a.out)
-    res = {"added": added, "count": len(new["items"])}
+    res = {"added": added, "count": len(new["items"])} if a.cmd == "add" else {"corrected": item["lesson"], "was": item["was"][-1]}
     if added:
         head, archive = documents(new, doc)
         d = out / "docs" / "learning"
