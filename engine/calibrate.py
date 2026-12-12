@@ -1956,29 +1956,56 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
         log(f"extension tier: {status} x{mult}{f' bar +{add_pick:.2f}' if add_pick else ''}. {reason}")
     line = "Wider list (weekly tier check): " + block["ext"]["reason"]
     (out / "tiers.json").write_text(json.dumps(block, default=str))
-    (out / "tiers_report.json").write_text(json.dumps({"tiers": block, "changelog": line}, indent=1, default=str))
     prev = ((P.get("tiers") or {}).get("ext") or {})
     changed = ((prev.get("status"), prev.get("size_mult"), float(prev.get("pwin_add") or 0))
                != (block["ext"]["status"], block["ext"].get("size_mult"), float(block["ext"].get("pwin_add") or 0)))
+    live_doc = state.get("params_doc") or {}
+    base = None if pdoc is not None else copy.deepcopy(live_doc.get("params") or live_doc)
+    tgt = (pdoc.get("params") if isinstance(pdoc.get("params"), dict) else pdoc) if pdoc is not None else base
+    # Hold windows (Dec 12, 2026; see holds.py): checked here because this step runs in the weekly recalibration and
+    # in every checks run, on the parameters about to be saved, so a change is saved with them and through the gate.
+    hold_line, hold_rep = None, None
+    if tgt and (tgt.get("models") or {}).get("_pooled") and (tgt.get("grading") or {}).get("aplus_score"):
+        try:
+            from . import holds as HO
+            w = ind = None                                   # the wide-list frames are no longer needed
+            gc.collect()
+            st_h = state.get("settings") or {}
+            Pc = S.params_with_defaults(copy.deepcopy(tgt))
+            acct_h = {"max_open": int(st_h.get("max_open_positions") or Pc["risk"]["max_open"]),
+                      "risk_pct": float(st_h.get("risk_pct") or Pc["risk"]["risk_pct"]),
+                      "max_position_pct": float(st_h.get("max_position_pct") or Pc["risk"]["max_position_pct"])}
+            ind_c = I.compute(D.load_history(data_dir), D.load_universe(data_dir))
+            hold_rep = HO.check(ind_c, Pc, int(st_h.get("min_setups_week", 5)), acct_h, split, now, log)
+            for n_, h_ in (hold_rep.get("holds") or {}).items():
+                HO.set_hold(tgt, n_, h_, stamp)
+            hold_line = hold_rep.get("line")
+            (out / "holds_report.json").write_text(json.dumps(hold_rep, indent=1, default=str))
+        except Exception as e:   # the tier check's own result is still saved
+            hold_line = f"Hold windows could not be checked in this run ({type(e).__name__}: {str(e)[:160]}); they stay as they are."
+            log(hold_line)
+    (out / "tiers_report.json").write_text(json.dumps({"tiers": block, "changelog": line + (" " + hold_line if hold_line else ""),
+                                                       "holds": {k: (hold_rep or {}).get(k) for k in ("adopted", "holds", "proposed")}},
+                                                      indent=1, default=str))
     if pdoc is not None:  # the weekly recalibration's document: add the block, it is saved with everything else
-        tgt = pdoc.get("params") if isinstance(pdoc.get("params"), dict) else pdoc
         tgt["tiers"] = block
         if isinstance(pdoc.get("changelog_entry"), list):
             pdoc["changelog_entry"].append(line)
+            if hold_line:
+                pdoc["changelog_entry"].append(hold_line)
         if pathlib.Path(params_path).name == "doc_params.json":   # saved as it will be written (whole, or against details)
             _save_params_doc(pathlib.Path(params_path).parent, pdoc, state_dir)
         else:
             pathlib.Path(params_path).write_text(json.dumps(pdoc, default=str))
     else:  # run on its own: the live params with the block added, ready to save as strategy/params
-        live_doc = state.get("params_doc") or {}
-        base = copy.deepcopy(live_doc.get("params") or live_doc)
         if base:
             base["tiers"] = block
             base["version"], base["updated"] = int(time.time()), stamp
-            _save_params_doc(out, {"params": base, "updated_at": stamp, "changelog_entry": [line]}, state_dir)
+            _save_params_doc(out, {"params": base, "updated_at": stamp,
+                                   "changelog_entry": [line] + ([hold_line] if hold_line else [])}, state_dir)
     return {"status": block["ext"]["status"], "size_mult": block["ext"].get("size_mult"),
             "pwin_add": block["ext"].get("pwin_add", 0.0), "changed": bool(changed),
-            "reason": block["ext"]["reason"], "changelog": line}
+            "reason": block["ext"]["reason"], "changelog": line, "holds": hold_line}
 
 
 # ----------------------------------------------------------------------------- own-record (standalone) A+ strategies
@@ -2964,6 +2991,15 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
             journal["universe_warning"] = "List check: " + "; ".join(warn) + "."
     except Exception as ex:
         journal["universe_warning"] = f"List check could not run: {ex!r}"[:200]
+    try:  # Dec 12, 2026 (the owner): the real trades, read every day, losses first (engine/traderecord.py)
+        from . import traderecord as TRR
+        tr_rec = TRR.record(closed_list, {n_: S.meta(n_, P)["label"] for n_ in P["strategies"]})
+        journal["trade_record"] = tr_rec
+        if tr_rec.get("line"):
+            journal["insights"].append(tr_rec["line"])
+        growth_flags = list(growth_flags or []) + list(tr_rec.get("flags") or [])
+    except Exception as ex:  # noqa: BLE001
+        journal["trade_record"] = {"error": repr(ex)[:200]}
     ws_doc = None
     try:  # Dec 2, 2026: every weakness this review finds is tracked until it is studied and acted on (engine/weakspots.py)
         from . import weakspots as WSP

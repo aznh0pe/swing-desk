@@ -438,6 +438,10 @@ def today_lines(account: dict, weakspots: dict, journal: list, alerts: list, sin
     w = s.get("week_check") or {}
     if w.get("line"):
         out.append(w["line"])
+    for j in journal:   # Dec 12, 2026: the real trades' record (profit factor, loss size, streaks) from today's review
+        if str(j.get("date")) == now.date().isoformat() and (j.get("trade_record") or {}).get("line"):
+            out.append(j["trade_record"]["line"])
+            break
     ents = [a for a in alerts if a.get("type") == "entry" and str(a.get("created_at")) >= since]
     if ents:
         tops = sum(1 for a in ents if a.get("topup_note"))

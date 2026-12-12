@@ -1,5 +1,5 @@
 {
- "fingerprint": "4f865305431b",
+ "fingerprint": "ffb725feb6aa",
  "files": [
   "engine/__init__.py",
   "engine/archive.py",
@@ -14,6 +14,7 @@
   "engine/docs.py",
   "engine/export.py",
   "engine/growth.py",
+  "engine/holds.py",
   "engine/housekeep.py",
   "engine/indicators.py",
   "engine/learnlog.py",
@@ -32,6 +33,7 @@
   "engine/snapshot.py",
   "engine/storage.py",
   "engine/strategies.py",
+  "engine/traderecord.py",
   "engine/vault.py",
   "engine/version.py",
   "engine/weakspots.py",
@@ -58,6 +60,7 @@
   "engine/docs.py.txt",
   "engine/export.py.txt",
   "engine/growth.py.txt",
+  "engine/holds.py.txt",
   "engine/housekeep.py.txt",
   "engine/indicators.py.txt",
   "engine/learnlog.py.txt",
@@ -76,6 +79,7 @@
   "engine/snapshot.py.txt",
   "engine/storage.py.txt",
   "engine/strategies.py.txt",
+  "engine/traderecord.py.txt",
   "engine/vault.py.txt",
   "engine/version.py.txt",
   "engine/weakspots.py.txt",

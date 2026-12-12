@@ -27,7 +27,12 @@ def simulate(plan: dict, ind: dict, P: dict, last_signal_row: int | None = None,
     so they can be measured instead of assumed: {"be_atr": 1.0, "lock_atr": 1.5, "lock_to": 0.5}
     raises the stop to breakeven after a close 1 ATR above the fill and to fill + 0.5 ATR after
     1.5 ATR; {"exit_below_sma50": True} sells at a close below the 50-day average;
-    {"fill": "through"} only fills a limit when the session's low trades strictly below it."""
+    {"fill": "through"} only fills a limit when the session's low trades strictly below it.
+    Loss control (Dec 12, 2026, after five full-hold losers in a row took most of a month's gains):
+    {"stress_exit": <bool array, one per session>} sells at the close of the first session after the entry day
+    on which it is True (the market left the conditions the trade was built for), only while the close is
+    under the fill when "stress_exit_losing" is set; {"bail_day": 3} sells at the close of that session of the
+    hold or any later one when the close is "bail_atr" ATRs or more under the fill (default 0: under water)."""
     O, H, L, C = (_arr(ind[k]) for k in ["open", "high", "low", "close"])
     ATR = _arr(ind["atr10"])
     SMA5 = _arr(ind["sma5"])
@@ -42,6 +47,11 @@ def simulate(plan: dict, ind: dict, P: dict, last_signal_row: int | None = None,
     lock_to = float(mg.get("lock_to", 0.5))
     below50 = bool(mg.get("exit_below_sma50")) and SMA50 is not None
     through = mg.get("fill") == "through"
+    stress = mg.get("stress_exit")
+    stress = np.asarray(stress, dtype=bool) if stress is not None else None
+    stress_losing = bool(mg.get("stress_exit_losing"))
+    bail_day = int(mg.get("bail_day") or 0) or None
+    bail_atr = float(mg.get("bail_atr") or 0)
     T = C.shape[0]
     mask = _arr(plan["mask"]).copy()
     lim_last = T - 1 if last_signal_row is None else last_signal_row
@@ -142,6 +152,12 @@ def simulate(plan: dict, ind: dict, P: dict, last_signal_row: int | None = None,
                 break
             if held >= hold:
                 exit_i, exit_p, reason = d, cl * (1 - slip), "time"
+                break
+            if stress is not None and d > (t if entry_close else fill_i) and stress[d] and (cl < fill or not stress_losing):
+                exit_i, exit_p, reason = d, cl * (1 - slip), "stress_exit"
+                break
+            if bail_day and held >= bail_day and cl <= fill - bail_atr * atr and cl < fill:
+                exit_i, exit_p, reason = d, cl * (1 - slip), "bail"
                 break
             # stop management after the close (the scans tell the trader to raise the stop for the next session)
             if lock_atr and cl - fill >= lock_atr * atr and stop < fill + lock_to * atr:
