@@ -481,8 +481,93 @@ def market(df: pd.DataFrame, ind: dict, day=None) -> dict:
     return out
 
 
+# ----------------------------------------------------------------------------- extended-hours volume
+# Dec 13, 2026 (the owner, Dec 12: most volume should stay in regular hours, so 23/5 trading would not change A+
+# entries and exits; confirm it as the study goes on). The workflow reads Nasdaq's pre-market and after-hours share
+# volume for the core list once per trade date (pipeline/fetch_data.py mode_extvol, extvol/ on the data branch).
+# The after-hours figure includes the 4 PM closing auction and closing-price prints and cannot be split, so the
+# regular-hours share here is a lower bound; the night session's volume is published nowhere the desk can read.
+EXTVOL_DIR = "extvol"
+VOLUME_KEEP_DAYS = 400
+
+
+def load_extvol(data_dir, months: int = 3) -> pd.DataFrame:
+    d = pathlib.Path(data_dir) / EXTVOL_DIR
+    files = sorted(d.glob("extvol_*.csv")) if d.exists() else []
+    if not files:
+        return pd.DataFrame(columns=["date", "ticker", "pre_volume", "post_volume"])
+    df = pd.concat([pd.read_csv(p, dtype={"pre_volume": "Int64", "post_volume": "Int64"}) for p in files[-months:]],
+                   ignore_index=True)
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    return df
+
+
+def volume_share(ext: pd.DataFrame | None, ind: dict, day=None) -> dict:
+    """The newest trade date's (or `day`'s) volume outside regular hours as a share of each ticker's whole-day volume
+    (the daily bar's). "tickers" have both sessions published and a day volume: their regular-hours share is
+    1 - pre - after-hours, for the typical ticker (median) and for all their shares together (total)."""
+    if ext is None or ext.empty or "volume" not in (ind or {}):
+        return {}
+    d = pd.Timestamp(day) if day is not None else ext["date"].max()
+    vol = ind["volume"]
+    if d not in vol.index:
+        return {}
+    x = ext[ext["date"] == d].drop_duplicates("ticker").set_index("ticker")
+    tot = pd.to_numeric(vol.loc[d].reindex(x.index), errors="coerce")
+    x = x[(tot > 0).reindex(x.index).fillna(False)]
+    if x.empty:
+        return {}
+    tot = tot.reindex(x.index).astype(float)
+    pre, post = x["pre_volume"].astype("Float64"), x["post_volume"].astype("Float64")
+    hp, hq = pre.notna(), post.notna()
+    both = hp & hq
+    out = {"date": d.date().isoformat(), "asked": int(len(x)), "tickers": int(both.sum()),
+           "pre_tickers": int(hp.sum()), "post_tickers": int(hq.sum())}
+    if hp.any():
+        out["pre_total"] = round(float(pre[hp].sum() / tot[hp].sum()), 5)
+        out["pre_median"] = round(float((pre[hp].astype(float) / tot[hp]).median()), 5)
+    if hq.any():
+        out["post_total"] = round(float(post[hq].sum() / tot[hq].sum()), 5)
+        out["post_median"] = round(float((post[hq].astype(float) / tot[hq]).median()), 5)
+    if both.any():
+        outside = (pre[both].astype(float) + post[both].astype(float))
+        reg = (1 - outside / tot[both]).clip(lower=0)
+        out["regular_total"] = round(float(max(0.0, 1 - outside.sum() / tot[both].sum())), 5)
+        out["regular_median"] = round(float(reg.median()), 5)
+        out["regular_low_decile"] = round(float(reg.quantile(0.1)), 5)
+    return out
+
+
+def _share(x) -> str:
+    return "n/a" if x is None else (f"{100 * x:.0f}%" if x >= 0.095 else f"{100 * x:.1f}%")
+
+
+def volume_line(v: dict | None, avg: dict | None = None) -> str | None:
+    """The plain line for the 23/5 watch, or None without a reading."""
+    if not v or v.get("regular_median") is None:
+        return None
+    line = (f"Volume ({_day(v['date'])}, {v['tickers']:,} stocks and ETFs of the original list, Nasdaq's totals): at least "
+            f"{_share(v['regular_median'])} of the day's shares traded in regular hours for the typical one "
+            f"({_share(v['regular_total'])} of all their shares together); the pre-market had {_share(v.get('pre_median'))} "
+            f"and after hours {_share(v.get('post_median'))}, a figure that includes the 4 PM closing auction and "
+            "closing-price prints, so real after-hours trading is smaller. Night volume is not published.")
+    if avg and avg.get("days", 0) >= 2:
+        line += f" Over {avg['days']} sessions: at least {_share(avg['regular_median'])} in regular hours."
+    return line
+
+
+def volume_average(days: dict | None) -> dict:
+    """The mean of the daily typical-ticker shares kept in learning/timing ("volume")."""
+    vals = [v for v in (days or {}).values() if (v or {}).get("regular_median") is not None]
+    if not vals:
+        return {}
+    return {"days": len(vals), "regular_median": round(float(np.mean([v["regular_median"] for v in vals])), 5),
+            "pre_median": round(float(np.mean([v.get("pre_median") or 0 for v in vals])), 5),
+            "post_median": round(float(np.mean([v.get("post_median") or 0 for v in vals])), 5)}
+
+
 # ----------------------------------------------------------------------------- the daily reading
-def study(alerts: list, ind: dict, df: pd.DataFrame, prev_doc: dict | None, now, start=None) -> dict:
+def study(alerts: list, ind: dict, df: pd.DataFrame, prev_doc: dict | None, now, start=None, ext=None) -> dict:
     """The day's reading and the permanent record (learning/timing): market, every covered setup's timings, the
     summary, the verdict and the lines for the journal and the owner's evening summary."""
     start = str(start or cal.NIGHT_SESSION_FIRST_DAY)
@@ -521,6 +606,22 @@ def study(alerts: list, ind: dict, df: pd.DataFrame, prev_doc: dict | None, now,
     doc.update({"updated_at": now.isoformat(timespec="seconds") if hasattr(now, "isoformat") else str(now),
                 "setups": setups, "months": folded, "days": days, "summary": summ, "verdict": ver,
                 "sessions_since": sessions_since, "basis_scaled_rows": scaled})
+    # extended-hours volume (Dec 13, 2026): every trade date the feed has and the record lacks is added and kept
+    vol_days = dict(doc.get("volume") or {})
+    try:
+        if ext is not None and not ext.empty:
+            for d in sorted(ext["date"].unique()):
+                key = pd.Timestamp(d).date().isoformat()
+                if key not in vol_days:
+                    v = volume_share(ext, ind, d)
+                    if v.get("regular_median") is not None:
+                        vol_days[key] = {k: x for k, x in v.items() if k != "date"}
+    except Exception as ex:
+        doc["volume_error"] = repr(ex)[:200]
+    for k in sorted(vol_days)[:-VOLUME_KEEP_DAYS]:
+        vol_days.pop(k)
+    doc["volume"] = vol_days
+    doc["volume_average"] = volume_average(vol_days)
     doc["lines"] = lines(doc, mk)
     return doc
 
@@ -563,6 +664,15 @@ def lines(doc: dict, mk: dict) -> list:
         else:
             out.append(f"Night session {n} ({day}): the price feed showed no night trades on our list ({pre}{post}). "
                        "Claude is checking whether the feed carries the night session.")
+    vd = doc.get("volume") or {}
+    if vd:
+        last = max(vd)
+        vl = volume_line({"date": last, **vd[last]}, doc.get("volume_average"))
+        if vl:
+            out.append(vl)
+    elif mk.get("date") and mk["date"] >= start:
+        out.append("Volume outside regular hours: no reading yet (the feed reads Nasdaq's pre-market and after-hours "
+                   "totals for the original list once a finished trade date).")
     s = doc.get("summary") or {}
     since, before = s.get("since") or {}, s.get("before") or {}
     b = since.get("as_sent") or {}

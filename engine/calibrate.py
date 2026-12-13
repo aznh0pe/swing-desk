@@ -2895,7 +2895,8 @@ def run_learning(data_dir, state_dir, out_dir, now=None) -> dict:
                   "is no timing reading today." + (" Tell Claude in the Swing Desk chat." if now.date() >= cal.NIGHT_SESSION_FIRST_DAY
                                                    else " The feed's first sessions run fills in the last 60 days.")]
         else:
-            timing_doc = SS.study(alerts, ind, sdf, SS.merge_timing(state.get("learning")), now)
+            timing_ext = SS.load_extvol(data_dir)       # Nasdaq's pre-market and after-hours volume (Dec 13, 2026)
+            timing_doc = SS.study(alerts, ind, sdf, SS.merge_timing(state.get("learning")), now, ext=timing_ext)
             tl = timing_doc.get("lines") or []
         insights += tl
         night = night if isinstance(night, dict) else {}

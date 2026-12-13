@@ -934,6 +934,144 @@ def mode_night(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.dat
         f"so far of {meta['night_observed']} read, {n_failed} failed")
 
 
+# ----------------------------------------------------------------------------- extended-hours volume
+# Dec 13, 2026 (the owner, Dec 12: confirm that most volume stays in regular hours as the 23/5 study goes on). The
+# price feed has no extended-hours volume (Yahoo's pre-market bars report 0 and its after-hours figure is the closing
+# auction, see engine/sessions.py market). Nasdaq's extended-trading page does publish it per ticker, any listing
+# exchange: "Pre-Market Share Volume" and "After-Hours Volume" (probed Dec 13 from the workflow: AAPL 417,841 and
+# 6,267,416 for Fri Dec 11; WMB 4,329 and 933,783). What it is and is not:
+#   - the after-hours total includes the 4 PM closing auction and closing-price prints (WMB's largest after-hours
+#     trades on Dec 11 were 387,433 shares at 4:00:19 PM and 226,840 at 5:20:52 PM, both at the closing price), and its
+#     trade table gives only the last 100 trades of a half-hour, so the auction cannot be taken out: after-hours
+#     volume is an upper bound, and the regular-hours share worked out from it a lower bound;
+#   - no row at all (infoTable rows null, as for SPY after hours) means not published, never 0;
+#   - there is no night-session volume anywhere in it.
+# The page keeps a trade date's two sessions until the next trading day's pre-market starts, so the core list is read
+# once per trade date, between 8:05 PM ET (after-hours over) and 3:55 AM ET of the next trading day (weekends too).
+NASDAQ_EXT = "https://api.nasdaq.com/api/quote/{sym}/extended-trading"
+EXTVOL_DIR = "extvol"
+EXTVOL_COLS = ["date", "ticker", "pre_volume", "post_volume"]
+EXTVOL_WORKERS = 4
+EXTVOL_BUDGET_S = 480          # a night snapshot must stay inside its half hour
+EXTVOL_FAIL_STOP = 30          # this many tickers unanswered in a row: the site is refusing, stop asking
+EXTVOL_MIN_ANSWERED = 0.6      # below this share of the list the trade date is asked again on the next pass
+EXTVOL_MAX_TRIES = 3
+EXTVOL_KEEP_FILES = 8
+
+
+def extvol_day(now_et: dt.datetime) -> dt.date | None:
+    """The trade date whose pre-market and after-hours totals Nasdaq's page holds now, or None while a trading day
+    is still writing them (3:55 AM to 8:05 PM ET)."""
+    d, mins = now_et.date(), now_et.hour * 60 + now_et.minute
+    if _trading(d):
+        if mins >= 20 * 60 + 5:
+            return d
+        if mins >= 3 * 60 + 55:
+            return None
+    p = d - dt.timedelta(days=1)
+    for _ in range(10):
+        if _trading(p):
+            return p
+        p -= dt.timedelta(days=1)
+    return None
+
+
+def _shares(x) -> int | None:
+    try:
+        v = float(str(x).replace(",", "").strip())
+        return int(round(v)) if v >= 0 else None
+    except Exception:
+        return None
+
+
+def extvol_of(js: dict | None) -> int | None:
+    """One extended-trading reply -> the session's share volume, or None when the page publishes none."""
+    rows = ((((js or {}).get("data") or {}).get("infoTable") or {}).get("rows")) or []
+    return _shares(rows[0].get("volume")) if rows and isinstance(rows[0], dict) else None
+
+
+def extvol_one(ticker: str, kind: str | None, get=None) -> dict:
+    """{"ticker", "pre_volume", "post_volume", "ok"}: ok when both calls answered (a session with no published
+    volume is None and still ok)."""
+    get = get or nasdaq_get
+    out = {"ticker": ticker, "pre_volume": None, "post_volume": None, "ok": True}
+    sym = str(ticker).replace("-", ".").upper()
+    for mt in ("pre", "post"):
+        try:
+            r = get(NASDAQ_EXT.format(sym=sym), params={"assetclass": "etf" if str(kind or "").startswith("etf") else "stocks",
+                                                        "markettype": mt})
+            if r.status_code != 200:
+                out["ok"] = False
+                continue
+            out[f"{mt}_volume"] = extvol_of(r.json())
+        except Exception:
+            out["ok"] = False
+    return out
+
+
+def merge_extvol(old: pd.DataFrame | None, new: pd.DataFrame, day) -> pd.DataFrame:
+    """A month's rows with the trade date's rows replaced by the new ones."""
+    old = old if old is not None else pd.DataFrame(columns=EXTVOL_COLS)
+    keep = old[old["date"].astype(str) != str(day)]
+    out = pd.concat([keep, new], ignore_index=True) if len(keep) else new.copy()
+    return out[EXTVOL_COLS].sort_values(["date", "ticker"]).reset_index(drop=True)
+
+
+def mode_extvol(out: pathlib.Path, items: list[dict], meta: dict, now_et: dt.datetime, get=None, day=None) -> bool:
+    """Read the core list's pre-market and after-hours share volume for the trade date Nasdaq holds, once per date.
+    Returns whether anything was fetched."""
+    td = day or extvol_day(now_et)
+    if td is None or meta.get("extvol_for") == str(td):
+        return False
+    tries = meta.get("extvol_tries") or {}
+    if int(tries.get(str(td), 0)) >= EXTVOL_MAX_TRIES:
+        return False
+    core = [(i["ticker"], i.get("type")) for i in items if i.get("tier", "core") == "core" and i.get("type") != "index"]
+    t0, rows, failed, streak, stopped = time.time(), [], [], 0, None
+    with cf.ThreadPoolExecutor(EXTVOL_WORKERS) as ex:
+        for i in range(0, len(core), EXTVOL_WORKERS * 5):
+            if time.time() - t0 > EXTVOL_BUDGET_S:
+                stopped = "time"
+                break
+            if streak >= EXTVOL_FAIL_STOP:
+                stopped = "refused"
+                break
+            for r in ex.map(lambda tk: extvol_one(tk[0], tk[1], get), core[i:i + EXTVOL_WORKERS * 5]):
+                if r["ok"]:
+                    rows.append(r)
+                    streak = 0
+                else:
+                    failed.append(r["ticker"])
+                    streak += 1
+    asked = len(rows) + len(failed)
+    tries = {k: v for k, v in tries.items() if k >= str(td - dt.timedelta(days=7))}
+    tries[str(td)] = int(tries.get(str(td), 0)) + 1
+    meta.update({"extvol_tries": tries, "extvol_last": {
+        "for": str(td), "at_et": now_et.isoformat(timespec="minutes"), "list": len(core), "asked": asked,
+        "answered": len(rows), "failed": len(failed), "failed_tickers": failed[:20], "stopped": stopped,
+        "with_pre": sum(r["pre_volume"] is not None for r in rows), "with_post": sum(r["post_volume"] is not None for r in rows),
+        "seconds": round(time.time() - t0)}})
+    if rows:
+        new = pd.DataFrame([{"date": str(td), "ticker": r["ticker"], "pre_volume": r["pre_volume"],
+                             "post_volume": r["post_volume"]} for r in rows], columns=EXTVOL_COLS)
+        for c in ("pre_volume", "post_volume"):
+            new[c] = pd.array(new[c], dtype="Int64")
+        d = out / EXTVOL_DIR
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"extvol_{str(td)[:7]}.csv"
+        old = pd.read_csv(f, dtype={"pre_volume": "Int64", "post_volume": "Int64"}) if f.exists() else None
+        merge_extvol(old, new, td).to_csv(f, index=False)
+        for stale in sorted(d.glob("extvol_*.csv"))[:-EXTVOL_KEEP_FILES]:
+            stale.unlink()
+    if core and len(rows) >= EXTVOL_MIN_ANSWERED * len(core):
+        meta["extvol_for"] = str(td)
+    else:
+        errors.append(f"extended-hours volume for {td}: {len(rows)} of {len(core)} tickers answered"
+                      + (f" (stopped: {stopped})" if stopped else ""))
+    log(f"extvol {td}: {len(rows)} of {len(core)} answered, {len(failed)} failed, {round(time.time() - t0)}s")
+    return True
+
+
 def mode_intraday(out: pathlib.Path, tickers: list[str], meta: dict, now_et: dt.datetime):
     log("intraday snapshot")
     df, failed = yf_download(tickers, period="5d", interval="1d")
@@ -1106,6 +1244,11 @@ def plan_auto(now_et: dt.datetime, meta: dict, out: pathlib.Path) -> list[str]:
     # the sessions summary (23/5 timing study) never runs in the pass that publishes the day's final bars
     if sessions_due(now_et, meta) and "daily" not in modes and "history" not in modes:
         modes.append("sessions")
+    # extended-hours volume, once per finished trade date, in a pass that is not publishing bars (Dec 13, 2026)
+    ev = extvol_day(now_et)
+    if ev is not None and meta.get("extvol_for") != str(ev) and not modes \
+            and int((meta.get("extvol_tries") or {}).get(str(ev), 0)) < EXTVOL_MAX_TRIES:
+        modes.append("extvol")
     seen = []
     for m in modes:
         if m not in seen:
@@ -1132,19 +1275,27 @@ def main():
     except Exception:
         prev_u = {}
     today = str(now_et.date())
-    if a.mode == "night":
+    if a.mode in ("night", "extvol"):
         # Dec 7, 2026: a night snapshot touches only the night files, the session rows and its own meta fields: no
         # universe rebuild, no freshness stamp (the pre-market check reads generated_utc) and no day errors.
+        # Dec 13, 2026: the night's first snapshot also reads the finished day's extended-hours volume (mode_extvol,
+        # once per trade date); "extvol" alone does only that.
         items = prev_u.get("items") or U.build(uni_p, mode=umode, today=today, daily_path=out / "daily.csv.gz")
+        if a.mode == "night":
+            try:
+                mode_night(out, [i["ticker"] for i in items], meta, now_et,
+                           kinds={i["ticker"]: i.get("type") for i in items})
+            except Exception as e:
+                errors.append(f"night crashed: {e!r}"[:300])
+                traceback.print_exc()
         try:
-            mode_night(out, [i["ticker"] for i in items], meta, now_et,
-                       kinds={i["ticker"]: i.get("type") for i in items})
+            mode_extvol(out, items, meta, now_et)
         except Exception as e:
-            errors.append(f"night crashed: {e!r}"[:300])
+            errors.append(f"extvol crashed: {e!r}"[:300])
             traceback.print_exc()
         meta["night_errors"] = errors[-20:]
         meta_p.write_text(json.dumps(meta, indent=1))
-        print(f"::notice::modes=night errors={len(errors)}")
+        print(f"::notice::modes={a.mode} errors={len(errors)}")
         return
     if prev_u.get("items") and prev_u.get("built") == today and prev_u.get("mode") == umode and a.mode not in ("all", "universe"):
         items = prev_u["items"]  # the list is screened once a day, on the day's first pass
@@ -1187,6 +1338,7 @@ def main():
              "earnings": lambda: mode_earnings(out, stocks, meta, now_et),
              "sessioncheck": lambda: mode_sessioncheck(out, tickers, meta, now_et),
              "sessions": lambda: mode_sessions(out, tickers, meta, now_et),
+             "extvol": lambda: mode_extvol(out, items, meta, now_et),
              "history": lambda: mode_history(out, tickers, meta, now_et)}[m]()
         except Exception as e:
             errors.append(f"{m} crashed: {e!r}"[:300])

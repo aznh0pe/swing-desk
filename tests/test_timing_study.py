@@ -355,6 +355,6 @@ def test_a_timing_record_saved_whole_before_the_split_reads_as_it_is_and_is_spli
 
 def test_the_daily_review_reads_and_saves_the_timing_record_through_its_parts():
     src = (ROOT / "engine" / "calibrate.py").read_text()
-    assert "SS.study(alerts, ind, sdf, SS.merge_timing(state.get(\"learning\")), now)" in src
+    assert "SS.study(alerts, ind, sdf, SS.merge_timing(state.get(\"learning\")), now, ext=timing_ext)" in src
     assert "SS.timing_writes(timing_doc, state.get(\"learning\"))" in src
     assert "((\"timing\", timing_doc),)" not in src                   # never the whole record as one document again
