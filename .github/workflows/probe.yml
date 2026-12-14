@@ -1,0 +1,51 @@
+name: probe
+
+# One-off measurements that need the open internet (Yahoo, Nasdaq), which the Swing Desk chat cannot reach.
+# Runs a script from ops/probes and publishes what it writes to a trial branch; never touches the data branch.
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: "file name under ops/probes"
+        required: true
+      branch:
+        description: "trial branch for the output (never data)"
+        default: "trial-probe"
+
+concurrency:
+  group: probe
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -q -r pipeline/requirements.txt
+      - name: Run the probe
+        env:
+          SCRIPT: ${{ github.event.inputs.script }}
+        run: |
+          case "$SCRIPT" in *[!A-Za-z0-9_.-]*|"") echo "bad script name"; exit 1;; esac
+          mkdir -p probe_out
+          python "ops/probes/$SCRIPT" probe_out
+      - name: Publish to the trial branch
+        env:
+          BRANCH: ${{ github.event.inputs.branch }}
+          PUSH_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          case "$BRANCH" in data|data-wide|main|"") echo "refusing branch $BRANCH"; exit 1;; esac
+          case "$BRANCH" in *[!A-Za-z0-9_.-]*) echo "bad branch name"; exit 1;; esac
+          cd probe_out
+          git init -q
+          git add -A
+          git -c user.name="swing-desk-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "probe output $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "$PUSH_URL" HEAD:refs/heads/$BRANCH
