@@ -1,0 +1,4 @@
+rows 353558
+tickers 495
+failed 4: ABT GEV RDDT SOLV
+dates 2024-01-18 .. 2026-12-14
