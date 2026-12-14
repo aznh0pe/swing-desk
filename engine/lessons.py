@@ -96,11 +96,13 @@ def unbacked_numbers(lesson: str, evidence: str) -> list:
     """Numbers in a lesson that its evidence does not state. Dec 10, 2026: a lesson was saved saying names 5.7%+
     under their 50-day when the test had used 8%+; the registry is the desk's memory, so a lesson's numbers must
     match the result it cites before it is saved."""
-    ev = {n.rstrip("%").replace(",", "") for n in _NUM.findall(evidence or "")}
+    # Dec 14, 2026: a lesson was refused because its evidence wrote a gain as +0.14% and the lesson as 0.14%; the
+    # sign is how a number is written, not the number, so it is dropped on both sides.
+    ev = {n.rstrip("%").replace(",", "").lstrip("+-") for n in _NUM.findall(evidence or "")}
     out = []
     for n in _NUM.findall(lesson or ""):
-        k = n.rstrip("%").replace(",", "").lstrip("+")
-        if ("%" in n or "." in k) and k not in ev and k.lstrip("-") not in ev and n not in out:
+        k = n.rstrip("%").replace(",", "").lstrip("+-")
+        if ("%" in n or "." in k) and k not in ev and n not in out:
             out.append(n)
     return out
 

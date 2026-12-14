@@ -254,6 +254,27 @@ BACKUPS = {
                        'Step D tells the two apart, and step E then carries out the whole review again from step 1 (what the first '
                        'attempt saved is replaced by version, not doubled).'),
         "OK_LINE": "today's daily review ran and finished (journal <its id>).", "URGENCY": "", "WAIT_MIN": "45"},
+    # Dec 14, 2026: on Fri Dec 11 nothing ran from 12:30 PM until the next morning, so neither the review nor its
+    # 4:23 PM backup check existed that day, and the review was only made up when the chat noticed on Saturday.
+    # This check runs the morning after every trading day (Tuesday to Saturday) and makes the review up by itself.
+    "catchup_learning": {
+        "TARGET_ID": "trig_01V9Hsf7VTMtsod6AoHQnyiP", "TARGET": "learning",
+        "TARGET_LABEL": "the last trading session's daily learning review", "DUE": "3:12 PM PT on every trading day",
+        "CHECK_COLLECTION": "journal", "CHECK_ORDER": "date",
+        "CLOSED_RULE": ("This check runs on the morning after every trading day, Saturdays included; there is no closed-day "
+                        "rule. Work out S, the last US trading session that finished before now: yesterday, or the trading "
+                        "day before it when yesterday was a Saturday, a Sunday or one of these US market holidays: "
+                        "{HOLIDAYS}."),
+        "CHECK_RULE": ('The review of S ran if it finished: ArtifactData action "get" on the same url, collection "learning", '
+                       'doc_id "review_log", out_dir "/tmp/bk2", then `python3 -c "import json,glob; '
+                       '[print(sorted((d.get(\'data\') or d).get(\'days\', {}))[-4:]) for d in (json.load(open(f)) for f in '
+                       'glob.glob(\'/tmp/bk2/**/*.json\', recursive=True))]"` must list S or a later date (the review marks the '
+                       'session it covers there in its last step; the journal list above is only to see what ran).'),
+        "OK_LINE": "the daily review of <S> ran and finished.",
+        "URGENCY": ('This is a catch-up: put this sentence in ISSUES first, so I hear about it: "Catch-up: the daily review of '
+                    '<S> had not run or not finished, so it was run the next morning." It works on the data through the close '
+                    'of S; "today" in those instructions means the day you run it. '),
+        "WAIT_MIN": "10"},
     "backup_weekly": {
         "TARGET_ID": "trig_01QZiuM65EDHm187zYcSY7Kk", "TARGET": "weekly", "TARGET_LABEL": "this week's Saturday recalibration", "DUE": "Saturday 10:14 AM PT",
         "CHECK_COLLECTION": "journal", "CHECK_ORDER": "date",

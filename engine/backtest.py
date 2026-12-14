@@ -32,7 +32,11 @@ def simulate(plan: dict, ind: dict, P: dict, last_signal_row: int | None = None,
     {"stress_exit": <bool array, one per session>} sells at the close of the first session after the entry day
     on which it is True (the market left the conditions the trade was built for), only while the close is
     under the fill when "stress_exit_losing" is set; {"bail_day": 3} sells at the close of that session of the
-    hold or any later one when the close is "bail_atr" ATRs or more under the fill (default 0: under water)."""
+    hold or any later one when the close is "bail_atr" ATRs or more under the fill (default 0: under water).
+    Time-stop grace (Dec 14, 2026: every one of those losers was sold under water on its last day):
+    {"grace": 3} gives a trade that closes under its fill on the last day of the hold up to that many more sessions;
+    it is sold at the first close at or above the fill (reason "grace"), by its stop, target or exit signal as
+    planned, or at the close of the last extra session (reason "time")."""
     O, H, L, C = (_arr(ind[k]) for k in ["open", "high", "low", "close"])
     ATR = _arr(ind["atr10"])
     SMA5 = _arr(ind["sma5"])
@@ -52,6 +56,10 @@ def simulate(plan: dict, ind: dict, P: dict, last_signal_row: int | None = None,
     stress_losing = bool(mg.get("stress_exit_losing"))
     bail_day = int(mg.get("bail_day") or 0) or None
     bail_atr = float(mg.get("bail_atr") or 0)
+    grace = mg.get("grace")
+    if grace is None:                        # a strategy's own adopted grace (engine/grace.py), unless the caller sets one
+        grace = ((P.get("strategies") or {}).get(plan.get("name")) or {}).get("grace")
+    grace = int(grace or 0)
     T = C.shape[0]
     mask = _arr(plan["mask"]).copy()
     lim_last = T - 1 if last_signal_row is None else last_signal_row
@@ -150,8 +158,8 @@ def simulate(plan: dict, ind: dict, P: dict, last_signal_row: int | None = None,
             if below50 and d > fill_i and np.isfinite(SMA50[d, j]) and cl < SMA50[d, j]:
                 exit_i, exit_p, reason = d, cl * (1 - slip), "trend_break"
                 break
-            if held >= hold:
-                exit_i, exit_p, reason = d, cl * (1 - slip), "time"
+            if held >= hold and not (grace and cl < fill and held < hold + grace):
+                exit_i, exit_p, reason = d, cl * (1 - slip), ("grace" if held > hold and cl >= fill else "time")
                 break
             if stress is not None and d > (t if entry_close else fill_i) and stress[d] and (cl < fill or not stress_losing):
                 exit_i, exit_p, reason = d, cl * (1 - slip), "stress_exit"

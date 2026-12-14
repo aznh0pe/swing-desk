@@ -156,9 +156,12 @@ def review_mark(state_dir, entries: list, today: dt.date, now=None):
     low = text.lower()
     m = re.search(r"research\s*\((\d+)", low)
     days = dict(doc.get("days") or {})
-    days[today.isoformat()] = {"finished_at": (now or cal.now_pt()).isoformat(timespec="seconds"),
+    stamp = now or cal.now_pt()
+    days[today.isoformat()] = {"finished_at": stamp.isoformat(timespec="seconds"),
                                "research": "research" in low, "research_tests": int(m.group(1)) if m else None,
                                "weak_spots": "weak spot" in low, "lessons": "lesson" in low, "promotion": "promot" in low}
+    if stamp.date() != today:                    # a catch-up: the review of that session was run on a later day
+        days[today.isoformat()]["caught_up_on"] = stamp.date().isoformat()
     # Dec 3, 2026 (the owner: nothing memory or storage capped): a day that leaves the 45-day window is counted into
     # its year (how many reviews finished, how many research tests, and the dates of any that finished without one of
     # their parts), so the document keeps the whole history in a line a year; the day-by-day rows of every week are in
@@ -190,7 +193,14 @@ def unfinished_review(log: dict | None, sessions: list, today: str) -> str | Non
     if not prev or prev[-1] < str(log["since"]):
         return None
     last = prev[-1]
-    d = (log.get("days") or {}).get(last)
+    days = log.get("days") or {}
+    d = days.get(last)
+    if d is None:
+        # Dec 14, 2026: Friday Dec 11's review was run as a catch-up on Saturday and marked under Saturday's date, so
+        # Monday's review still reported Friday as never reviewed. A review finished on a later day, before the next
+        # session's own, covers the session (it runs on that session's closing data).
+        later = [k for k in sorted(days) if last < k < today]
+        d = days[later[-1]] if later else None
     if d is None:
         return (f"Review check: the daily review of {last} did not reach its last step, and its backup check did not "
                 "finish it either: that day's research, promotion check, lessons, weak-spot work or journal entry may "
@@ -420,7 +430,9 @@ def main(argv=None):
             new.setdefault("ops", []).extend(pathlib.Path(f).read_text() for f in a.ops_entry)
         res = update(a.state, new, today, vault_dir=a.vault)
         if a.cmd == "daily":
-            res["review_log"] = review_mark(a.state, new.get("journal") or [], today or cal.now_pt().date())
+            # the mark goes on the session the review covers: today after the close, else the last finished session
+            # (a catch-up on a Saturday or the next morning marks the session it made up for; Dec 14, 2026)
+            res["review_log"] = review_mark(a.state, new.get("journal") or [], today or cal.last_completed_session())
         lines = write_out(res, a.out, a.files, render_all=(a.cmd == "render"))
     n = {k: len(AR.rows(d)) for k, (d, v, ch, ex) in res["docs"].items()}
     print(f"DOCS: journal {n.get('journal', 0)} entries kept in the database ({DOCS['journal']['days']} days shown), "

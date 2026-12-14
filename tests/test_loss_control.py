@@ -88,3 +88,29 @@ def test_simulator_can_measure_earlier_exits():
     stress[5] = True
     st = B.simulate(plan, ind, P, manage={"stress_exit": stress})
     assert st.iloc[0]["reason"] == "stress_exit" and st.iloc[0]["exit_i"] == 5
+
+
+def test_time_stop_grace_is_measurable_and_off_by_default(monkeypatch):
+    """Dec 14, 2026: a trade under water on its last day gets up to N more sessions and is sold at the first close
+    back at its entry. Tested on every live strategy in both periods and through the adoption gate: +0.3 point of
+    A+ win rate, a deeper worst drawdown (-11.6% to -12.6%), so it is not live; the option stays for later tests."""
+    monkeypatch.setattr(B, "features_at", lambda ind, t, j: pd.DataFrame(index=range(len(t))))
+    closes = [100, 100, 99, 98, 97, 96, 95, 96, 97, 98, 99, 100.5, 101, 102]
+    ind, c = _ind(closes)
+    mask = c * 0 > 1
+    mask.iloc[1, 0] = True
+    plan = {"name": "T", "mask": mask, "limit": c, "entry_kind": "close", "stop": {"kind": "atr", "mult": 10.0},
+            "target": {"kind": "atr", "mult": 10.0}, "max_hold": 8, "dyn_exit": "none", "valid_days": 1}
+    P = {"risk": {"slippage_pct": 0.0}, "strategies": {"T": {}}}
+    live = B.simulate(plan, ind, P)
+    assert live.iloc[0]["reason"] == "time" and int(live.iloc[0]["held"]) == 8 and live.iloc[0]["ret"] < 0
+    g = B.simulate(plan, ind, P, manage={"grace": 3})                       # day 9 is 99, day 10 is 100.5: back at the entry
+    assert g.iloc[0]["reason"] == "grace" and int(g.iloc[0]["held"]) == 10 and g.iloc[0]["ret"] > 0
+    short = B.simulate(plan, ind, P, manage={"grace": 1})                   # one more session is not enough: sold on it
+    assert short.iloc[0]["reason"] == "time" and int(short.iloc[0]["held"]) == 9
+    P["strategies"]["T"]["grace"] = 3                                       # a strategy's own setting is read too
+    assert B.simulate(plan, ind, P).iloc[0]["reason"] == "grace"
+    up = [100, 100, 101, 101, 101, 101, 101, 101, 101, 101, 100, 99, 98, 97]
+    ind2, c2 = _ind(up)
+    won = B.simulate({**plan, "mask": mask, "limit": c2}, ind2, P)          # above water on its last day: sold there as before
+    assert won.iloc[0]["reason"] == "time" and int(won.iloc[0]["held"]) == 8 and won.iloc[0]["ret"] > 0

@@ -59,6 +59,32 @@ def test_the_next_review_reports_a_review_that_did_not_finish():
     assert "DOCS_.unfinished_review(" in src and 'journal["universe_warning"] = " ".join(x for x in [journal.get("universe_warning"), miss] if x)' in src
 
 
+def test_a_catch_up_review_covers_the_session_it_made_up_for(tmp_path, monkeypatch):
+    """Dec 14, 2026: Friday Dec 11's review did not run (nothing saved that afternoon); it was run on Saturday Dec 12
+    and marked under Saturday's date, so Monday's review reported Friday as never reviewed and the owner got the
+    alarm for a problem that had been fixed two days earlier."""
+    ok = {"finished_at": "x", "research": True, "weak_spots": True, "lessons": True, "promotion": True}
+    days = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"]
+    log = {"since": "2026-12-03", "days": {"2026-12-10": ok, "2026-12-12": ok}}      # the live log on Dec 14
+    assert DC.unfinished_review(log, days, "2026-12-14") is None                      # Saturday's catch-up covers Friday
+    assert DC.unfinished_review({"since": "2026-12-03", "days": {"2026-12-10": ok}}, days, "2026-12-14").startswith(
+        "Review check: the daily review of 2026-12-11 did not reach its last step")   # a real gap is still reported
+    part = DC.unfinished_review({"since": "2026-12-03", "days": {"2026-12-12": dict(ok, lessons=False)}}, days, "2026-12-14")
+    assert "the lessons" in part                                                      # and a catch-up missing a part too
+    # from now on the mark goes on the session the review covers, with the day it was made up
+    sat = dt.datetime(2026, 12, 12, 12, 12, tzinfo=DC.cal.PT)
+    doc, _, _ = DC.review_mark(None, [ENTRY], DC.cal.last_completed_session(sat), now=sat)
+    assert doc["days"]["2026-12-11"]["caught_up_on"] == "2026-12-12" and "2026-12-12" not in doc["days"]
+    mon = dt.datetime(2026, 12, 14, 15, 27, tzinfo=DC.cal.PT)
+    doc, _, _ = DC.review_mark(None, [ENTRY], DC.cal.last_completed_session(mon), now=mon)
+    assert "caught_up_on" not in doc["days"]["2026-12-14"]                            # an ordinary review: today
+    tue = dt.datetime(2026, 12, 15, 3, 55, tzinfo=DC.cal.PT)                          # the next morning's catch-up
+    assert DC.cal.last_completed_session(tue) == dt.date(2026, 12, 14)
+    assert "today or cal.last_completed_session()" in (ROOT / "engine" / "docs.py").read_text()
+    gen = (ROOT / "ops" / "generated" / "catchup_learning.md").read_text()
+    assert "the last US trading session that finished before now" in gen and "Run the Swing Desk daily learning review" in gen
+
+
 def test_the_backup_check_asks_for_the_finished_mark_and_runs_an_unfinished_review_again():
     gen = ROOT / "ops" / "generated"
     b = (gen / "backup_learning.md").read_text()
