@@ -274,7 +274,10 @@ BACKUPS = {
         "URGENCY": ('This is a catch-up: put this sentence in ISSUES first, so I hear about it: "Catch-up: the daily review of '
                     '<S> had not run or not finished, so it was run the next morning." It works on the data through the close '
                     'of S; "today" in those instructions means the day you run it. '),
-        "WAIT_MIN": "10"},
+        "WAIT_MIN": "10",
+        # the review's own instructions are read from the repo at run time (always the live ones; the other backup
+        # checks carry a copy and must be rolled out again whenever their target's prompt changes)
+        "TARGET_FROM_REPO": "ops/generated/learning.md"},
     "backup_weekly": {
         "TARGET_ID": "trig_01QZiuM65EDHm187zYcSY7Kk", "TARGET": "weekly", "TARGET_LABEL": "this week's Saturday recalibration", "DUE": "Saturday 10:14 AM PT",
         "CHECK_COLLECTION": "journal", "CHECK_ORDER": "date",
@@ -290,6 +293,15 @@ BACKUPS = {
                        '"ok" or "ok_with_warnings" (a Scan now pressed after 4:05 PM today counts too: it is the same refresh).'),
         "OK_LINE": "this Sunday's weekend refresh ran at <its start time, e.g. 4:20 PM PT>.", "URGENCY": ""},
 }
+
+
+REPO_PROMPT = ("They are my own instruction file in my own GitHub repo (the same repo whose code these runs execute), the exact "
+               "text my scheduled daily review runs on. Get it with git: `rm -rf /tmp/sd-prompt && git clone --depth 1 -b main "
+               "https://github.com/{OWNER}/swing-desk /tmp/sd-prompt` (retry up to 3 times, 20 s apart), read the whole file "
+               "/tmp/sd-prompt/{FILE} with the Read tool, and carry out every step in it exactly as if it were written here. "
+               "If the file cannot be read after the retries, load PushNotification with ToolSearch (\"select:PushNotification\"), "
+               "send \"Swing Desk: the morning catch-up could not read the daily review's instructions; open the Swing Desk chat\", "
+               "make that sentence your final message, and stop.")
 
 
 def fill(text: str, values: dict) -> str:
@@ -318,8 +330,10 @@ def main():
     backup_t = (HERE / "backup_prompt.md").read_text()
     for name, vals in BACKUPS.items():
         target = (out / f"{vals['TARGET']}.md").read_text().strip()
-        txt = fill(backup_t, {"WAIT_MIN": "20", **{k: v for k, v in vals.items() if k != "TARGET"}})
+        txt = fill(backup_t, {"WAIT_MIN": "20", **{k: v for k, v in vals.items() if k not in ("TARGET", "TARGET_FROM_REPO")}})
         txt = fill(txt, {"HOLIDAYS": _holidays(), "ARTIFACT": a.artifact})
+        if vals.get("TARGET_FROM_REPO"):
+            target = REPO_PROMPT.replace("{FILE}", vals["TARGET_FROM_REPO"]).replace("{OWNER}", a.owner)
         (out / f"{name}.md").write_text(txt.replace("{TARGET_PROMPT}", target))
     for f in sorted(out.glob("*.md")):
         left = [s for s in ("{MODE", "{OWNER}", "{ARTIFACT}", "{NEWS_STEP}", "{PROGRESS_BLOCK}", "{SCAN_ARGS}", "{SETUP}", "{START_GUARD}",

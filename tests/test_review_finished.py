@@ -82,7 +82,10 @@ def test_a_catch_up_review_covers_the_session_it_made_up_for(tmp_path, monkeypat
     assert DC.cal.last_completed_session(tue) == dt.date(2026, 12, 14)
     assert "today or cal.last_completed_session()" in (ROOT / "engine" / "docs.py").read_text()
     gen = (ROOT / "ops" / "generated" / "catchup_learning.md").read_text()
-    assert "the last US trading session that finished before now" in gen and "Run the Swing Desk daily learning review" in gen
+    assert "the last US trading session that finished before now" in gen and "must list S or a later date" in gen
+    # the review's own instructions come from the repo at run time: always the live ones, nothing to roll out twice
+    assert "/tmp/sd-prompt/ops/generated/learning.md" in gen and len(gen) < 6000
+    assert (ROOT / "ops" / "generated" / "learning.md").read_text().startswith("Run the Swing Desk daily learning review")
 
 
 def test_the_backup_check_asks_for_the_finished_mark_and_runs_an_unfinished_review_again():
