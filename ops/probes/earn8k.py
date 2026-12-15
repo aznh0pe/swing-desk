@@ -17,7 +17,10 @@ import sys
 import time
 import urllib.request
 
-UA = {"User-Agent": "swing-desk research aznh0pe@users.noreply.github.com", "Accept-Encoding": "gzip"}
+# sec.gov answers 403 to a client it cannot identify; it asks for a name and a contact address in the User-Agent.
+UAS = ["Swing Desk Research aznh0pe@users.noreply.github.com", "swing-desk-research/1.0 (aznh0pe@users.noreply.github.com)",
+       "SwingDesk aznh0pe@users.noreply.github.com"]
+UA = {"User-Agent": UAS[0], "Accept-Encoding": "gzip, deflate"}
 out = pathlib.Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 tickers = [t.strip().upper() for t in (pathlib.Path(__file__).parent / "h1530_tickers.txt").read_text().split() if t.strip()]
@@ -38,6 +41,34 @@ def get(url, tries=4):
     raise err
 
 
+def reachable():
+    """Which User-Agent the SEC accepts from this runner, on both hosts (printed, so a refusal can be read in the log)."""
+    for ua in UAS:
+        ok = True
+        for url in ("https://www.sec.gov/files/company_tickers.json", "https://data.sec.gov/submissions/CIK0000320193.json"):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "User-Agent": ua}), timeout=30) as r:
+                    print("OK ", r.status, url.split("/")[2], "|", ua, flush=True)
+            except Exception as e:
+                ok = False
+                body = ""
+                try:
+                    body = e.read()[:300].decode("utf-8", "replace").replace("\n", " ")
+                except Exception:
+                    pass
+                print("ERR", getattr(e, "code", type(e).__name__), url.split("/")[2], "|", ua, "|", body, flush=True)
+            time.sleep(1)
+        if ok:
+            return ua
+    return None
+
+
+ua = reachable()
+if not ua:
+    (out / "earn8k_meta.json").write_text(json.dumps({"error": "sec.gov refused every request from this runner (see the run log)"}))
+    print("SEC NOT REACHABLE from this runner")
+    sys.exit(0)
+UA["User-Agent"] = ua
 cik_of = {str(v["ticker"]).upper(): int(v["cik_str"]) for v in get("https://www.sec.gov/files/company_tickers.json").values()}
 rows, missing, failed = [], [], []
 for n, tk in enumerate(tickers, 1):
