@@ -83,7 +83,7 @@ def _prompts():
 
 
 def test_the_review_prompt_never_needs_a_paywalled_page():
-    for name in ("learning.md", "backup_learning.md"):
+    for name in ("learning.md",):
         t = (ROOT / "ops" / "generated" / name).read_text()
         assert "source.rules" in t and "paywalled" in t, name
         assert "open sources first" in t and "StockCharts ChartSchool" in t, name

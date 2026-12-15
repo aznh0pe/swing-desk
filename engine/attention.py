@@ -18,7 +18,7 @@ only the owner can answer:
               broker (each with its new stop), days with more open than his settings allow, settings evidence that is
               his call, and questions asked in the chat (learning/questions) until he answers them;
   coming      notices that ask nothing yet, with their date: "Fri Dec 4 (today) is the last day of its hold window";
-  problems    a scheduled run that did not run (and was not recovered by its backup), and problems inside the runs
+  problems    a scheduled run that did not run (and was not made up by the task that covers it), and problems inside the runs
               that are not marked fixed yet (scans' run_issues, the journal's issues, the chat's own receipts), and
               messages written for the Swing Desk chat ("Tell Claude in the Swing Desk chat");
   fixed       problems marked fixed (issues_resolved), once, one line per fix (its "short" text, else the fix's first
@@ -41,21 +41,34 @@ from . import calendar as cal
 from . import portfolio as PF
 
 # Mirrors the dashboard's RUN_PLAN (dashboard/index.html): when each weekday run is due, from when a scan counts as
-# that run, its backup check, and how long a run takes (a run is only "missed" once its backup has had its time).
+# that run, what makes a missed run up, and how long a run takes (a run is only "missed" once that had its time).
+# Dec 14, 2026: five of the six backup checks were removed. From Nov 6 to Dec 14 (26 trading days, 6 weekends) no
+# backup check ever had to run anything, and the one outage (Dec 11) stopped the backups with the runs. A missed run
+# is now made up by the next task that already exists: "backup" is the time that task starts and "cover" names it.
+#   pre-market check     its own backup check at 5:47 AM (nothing else runs before the open)
+#   pre-close scan       the 12:47 PM late check: it sends every setup and position alert no earlier run sent today
+#   post-close scan      the daily review (3:12 PM) runs the scan first when it is missing
+#   daily review         the next daily review (engine.docs review_mark / unfinished_review)
+#   weekly recalibration Sunday's 4:17 PM refresh runs it first when it is missing
+#   Sunday refresh       nothing: Friday's setups stand and Monday's pre-market check re-checks every order
 RUNS = [
     {"key": "premarket", "label": "Pre-market check", "at": "05:17", "from": "05:05", "backup": "05:47", "dur": 20, "modes": ["premarket"]},
-    {"key": "preclose", "label": "Pre-close exit scan", "at": "12:25", "from": "12:20", "backup": "12:38", "dur": 20,
-     "modes": ["preclose", "postclose"], "half": {"at": "09:20", "from": "09:15", "backup": "09:33"}},
-    # Dec 4, 2026: buy-near-the-close setups that qualify after the 12:25 PM scan; no backup (the close would come first)
+    {"key": "preclose", "label": "Pre-close exit scan", "at": "12:25", "from": "12:20", "backup": "12:47", "dur": 13,
+     "cover": "the 12:47 PM late check", "late_covers": "12:40",
+     "modes": ["preclose", "postclose"], "half": {"at": "09:20", "from": "09:15", "no_backup": True}},
+    # Dec 4, 2026: buy-near-the-close setups that qualify after the 12:25 PM scan; nothing after it (the close comes first)
     {"key": "preclose_late", "label": "Late pre-close check", "at": "12:47", "from": "12:40", "backup": "12:47", "dur": 13,
      "modes": ["preclose"], "late": True, "full_days_only": True, "no_backup": True, "since": "2026-12-07"},
-    {"key": "postclose", "label": "Post-close setup scan", "at": "14:05", "from": "13:55", "backup": "14:53", "dur": 45,
-     "modes": ["postclose"], "half": {"from": "10:55"}},
-    {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "16:23", "dur": 50, "journal": True},
+    {"key": "postclose", "label": "Post-close setup scan", "at": "14:05", "from": "13:55", "backup": "15:12", "dur": 45,
+     "cover": "the daily review (3:12 PM)", "modes": ["postclose"], "half": {"from": "10:55"}},
+    {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "15:12", "dur": 50, "journal": True,
+     "no_backup": True, "missed_text": "it did not run; the next daily review covers it"},
 ]
-WEEKLY = {"key": "weekly", "label": "Weekly recalibration", "at": "10:14", "backup": "10:23", "dur": 60}
+WEEKLY = {"key": "weekly", "label": "Weekly recalibration", "at": "10:14", "backup": "16:17", "dur": 105,
+          "cover": "Sunday's 4:17 PM refresh"}
 WEEKEND = {"key": "weekend", "label": "Weekend refresh of next week's setups", "at": "16:17", "from": "16:05",
-           "backup": "17:07", "dur": 45}
+           "backup": "16:17", "dur": 45, "no_backup": True,
+           "missed_text": "it did not run; Friday's setups stand and Monday's 5:17 AM check re-checks every order"}
 MORNING_BEFORE = "12:00"      # a digest made before noon (PT) is the morning one
 ASK_SESSIONS = 3              # an order never marked placed is asked about this many sessions (scan.UNMARKED_ASK_SESSIONS)
 EXIT_SESSIONS = 3             # exits waiting for the owner: created within this many sessions
@@ -146,10 +159,17 @@ def _judge(p: dict, at: str, backup: str, hit, failed, now_hm: str) -> dict:
         return {"state": "ok", "text": f"ran {_to12(hit)}"}
     if now_hm < at:
         return {"state": "due", "text": f"due {_to12(at)}"}
+    cover = p.get("cover")
     if now_hm < _hm_add(backup, p["dur"]):
-        return {"state": "pending", "text": "not in yet; its backup check has time left"}
+        return {"state": "pending", "text": f"not in yet; {cover} makes it up" if cover else
+                ("not in yet" if p.get("no_backup") else "not in yet; its backup check has time left")}
     if p.get("no_backup"):
-        return {"state": "failed" if failed else "missed", "text": "it failed" if failed else "it did not run"}
+        return {"state": "failed" if failed else "missed",
+                "text": ("it failed" if failed else "it did not run") if not p.get("missed_text") else
+                        (p["missed_text"].replace("it did not run", "it failed", 1) if failed else p["missed_text"])}
+    if cover:
+        return {"state": "failed" if failed else "missed",
+                "text": f"it {'failed' if failed else 'did not run'}, and {cover} did not make it up"}
     return {"state": "failed" if failed else "missed",
             "text": ("it failed and its backup check did not recover it" if failed else
                      f"it did not run, and its backup check ({_to12(backup)}) did not recover it")}
@@ -167,7 +187,10 @@ def run_states(scans: list, journal: list, day: dt.date, now: dt.datetime) -> li
             at = h.get("at", p["at"]) if half else p["at"]
             frm = (h.get("from") if half else None) or p.get("from") or p["at"]
             backup = h.get("backup", p["backup"]) if half else p["backup"]
-            hit = failed = None
+            if half and h.get("no_backup"):           # a half day has no late check: nothing makes its early scan up
+                p = {**{k: v for k, v in p.items() if k not in ("cover", "late_covers")}, "no_backup": True}
+                backup = at
+            hit = failed = covered = None
             if p.get("journal"):
                 js = [j for j in journal if j.get("date") == day.isoformat() and _journal_kind(j) == "daily"]
                 if js:
@@ -178,22 +201,28 @@ def run_states(scans: list, journal: list, day: dt.date, now: dt.datetime) -> li
                     if not t or t.date() != day or t.strftime("%H:%M") < frm or sc.get("mode") not in p["modes"]:
                         continue
                     if bool(p.get("late")) != bool(sc.get("late_check")):   # the late check is its own run
+                        if p.get("late_covers") and sc.get("late_check") and sc.get("status") != "failed" \
+                                and t.strftime("%H:%M") >= p["late_covers"]:
+                            covered = min(covered or "99:99", t.strftime("%H:%M"))   # ... and it makes a missed scan up
                         continue
                     hm = t.strftime("%H:%M")
                     if sc.get("status") == "failed":
                         failed = min(failed or "99:99", hm)
                     else:
                         hit = min(hit or "99:99", hm)
-            out.append({"key": p["key"], "label": p["label"], "at": at, **_judge(p, at, backup, hit, failed, now_hm)})
+            r = _judge(p, at, backup, hit, failed, now_hm)
+            if not hit and covered:
+                r = {"state": "covered", "text": f"did not run; the late check at {_to12(covered)} sent its alerts"}
+            out.append({"key": p["key"], "label": p["label"], "at": at, **r})
     wd = day.weekday()
-    if wd in (5, 6):                                   # the weekend's recalibration (Saturday; its backup runs Sunday)
+    if wd in (5, 6):                                   # the weekend's recalibration (Saturday; Sunday's refresh makes it up)
         sat = day if wd == 5 else day - dt.timedelta(days=1)
         js = [j for j in journal if _journal_kind(j) == "weekly" and j.get("date") in (sat.isoformat(), (sat + dt.timedelta(days=1)).isoformat())]
         if js:
             r = {"state": "ok", "text": f"ran {'Sat' if js[0].get('date') == sat.isoformat() else 'Sun'} {_to12(_journal_hm(js[0]) or WEEKLY['at'])}"}
         elif wd == 5:
             r = ({"state": "due", "text": "due 10:14 AM"} if now_hm < WEEKLY["at"] else
-                 {"state": "pending", "text": "not in yet; its backup check runs Sunday 10:23 AM"})
+                 {"state": "pending", "text": "not in yet; Sunday's 4:17 PM refresh makes it up"})
         else:
             r = _judge(WEEKLY, WEEKLY["at"], WEEKLY["backup"], None, None, now_hm)
         out.append({"key": "weekly", "label": WEEKLY["label"], "at": WEEKLY["at"], **r})
@@ -609,7 +638,7 @@ def summary_md(d: dict) -> str:
     runs = d.get("runs") or []
     done = [r for r in runs if r["state"] == "ok"]
     if runs:
-        rest = [f"{r['label']} {r['text']}" for r in runs if r["state"] in ("due", "pending")]
+        rest = [f"{r['label']} {r['text']}" for r in runs if r["state"] in ("due", "pending", "covered")]
         lines.append(f"**Runs:** {len(done)} of {len(runs)} ran today"
                      + (f" ({', '.join(r['label'].lower() + ' ' + r['text'] for r in done)})" if done else "")
                      + (f"; {'; '.join(rest)}" if rest else "") + ".")

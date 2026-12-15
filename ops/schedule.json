@@ -74,36 +74,16 @@
    "when": "weekdays 5:47 AM",
    "prompt": "ops/generated/backup_premarket.md",
    "notify": "email + push"
-  },
-  "preclose": {
-   "id": "trig_01G67H8Efdaw2V1wPGevQH4X",
-   "when": "weekdays 12:38 PM",
-   "prompt": "ops/generated/backup_preclose.md",
-   "notify": "email + push"
-  },
-  "postclose": {
-   "id": "trig_01PY6eHAikqDnNCUU4QR2q51",
-   "when": "weekdays 2:53 PM",
-   "prompt": "ops/generated/backup_postclose.md",
-   "notify": "email + push"
-  },
-  "learning": {
-   "id": "trig_01GShKJnc3qaLTWHnZzqHg7o",
-   "when": "weekdays 4:23 PM",
-   "prompt": "ops/generated/backup_learning.md",
-   "notify": "none"
-  },
-  "weekly": {
-   "id": "trig_01XCwqgr1TMFQuHDDY1drXFa",
-   "when": "Sunday 10:23 AM",
-   "prompt": "ops/generated/backup_weekly.md",
-   "notify": "none"
-  },
-  "weekend": {
-   "id": "trig_01TYGCAK2FcGJmaF9wXMKPLE",
-   "when": "Sunday 5:07 PM",
-   "prompt": "ops/generated/backup_weekend.md",
-   "notify": "email + push"
+  }
+ },
+ "removed": {
+  "2026-12-14": {
+   "why": "No backup check ran anything from Nov 6 to Dec 14, 2026 (26 trading days, 6 weekends), and the Dec 11 outage stopped the backups with the runs. A missed run is made up by the next existing task (engine/attention.py RUNS, ops/build_prompts.py COVER).",
+   "backup_preclose": "trig_01G67H8Efdaw2V1wPGevQH4X",
+   "backup_postclose": "trig_01PY6eHAikqDnNCUU4QR2q51",
+   "backup_learning": "trig_01GShKJnc3qaLTWHnZzqHg7o",
+   "backup_weekly": "trig_01XCwqgr1TMFQuHDDY1drXFa",
+   "backup_weekend": "trig_01TYGCAK2FcGJmaF9wXMKPLE"
   }
  }
 }

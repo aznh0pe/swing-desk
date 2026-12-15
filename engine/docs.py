@@ -214,8 +214,8 @@ def unfinished_review(log: dict | None, sessions: list, today: str) -> str | Non
         later = [k for k in sorted(days) if last < k < today]
         d = days[later[-1]] if later else None
     if d is None:
-        return (f"Review check: the daily review of {last} did not run or did not reach its last step, and its backup "
-                "check did not finish it either. Today's review covers it: the trades, grades, weak spots and the "
+        return (f"Review check: the daily review of {last} did not run or did not reach its last step. "
+                "Today's review covers it: the trades, grades, weak spots and the "
                 "promotion check are worked out from the whole record, so nothing from that day is lost except its "
                 "research tests. Nothing for you to do.")
     if d.get("covered_by"):                      # reported once by the review that covered it

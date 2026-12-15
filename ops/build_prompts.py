@@ -159,6 +159,50 @@ LATE_GUARD = (
     "already ran at <its start time>.\", and nothing else. Otherwise carry on with step 1. Time matters in this run: the "
     "email has to reach me before the 1:00 PM PT close, so keep every step short.\n")
 
+# Dec 14, 2026: five of the six backup checks were removed (none had run anything in 26 trading days and 6 weekends,
+# and the one outage stopped them with the runs). A missed run is made up by the next task that already exists:
+# the late pre-close check sends everything the 12:25 PM scan would have (engine.scan --late), the daily review runs a
+# missed post-close scan first (LEARNING_COVER), Sunday's refresh runs a missed recalibration first (WEEKEND_COVER),
+# and the next daily review covers a missed one (engine.docs). Only the pre-market check keeps a backup check:
+# nothing else runs before the open. The made-up run's instructions are read from the repo at run time, so a
+# covering prompt never carries a copy that can go stale.
+COVER_LIST = ("then list them: `python3 -c \"import json,glob; [print(d.get('id'), d.get('mode', '-'), d.get('started_at') or "
+              "d.get('date'), d.get('status', '-')) for d in (json.load(open(f)) for f in glob.glob('/tmp/g/**/*.json', "
+              "recursive=True))]\"`. ")
+COVER_FROM_REPO = (
+    "Its instructions are my own file in my own GitHub repo (the same repo whose code these runs execute), the exact text "
+    "my scheduled {WHAT} runs on. Get it with git: `rm -rf /tmp/sd-prompt && git clone --depth 1 -b main "
+    "https://github.com/{OWNER}/swing-desk /tmp/sd-prompt` (retry up to 3 times, 20 s apart), read the whole file "
+    "/tmp/sd-prompt/ops/generated/{FILE} with the Read tool and carry out every step in it exactly as if it were written "
+    "here, with one difference: its final message is not this run's, so keep what it would have said for later. Then start "
+    "this run at step 1 (getting the engine again is fine), put \"{LATE_NOTE}\" on this run's ISSUES list, and begin this "
+    "run's final message with \"Made up first: {MADE_UP} (<what its final message would have said, in one line>).\" on its "
+    "own line. If the file cannot be read after the retries, load PushNotification with ToolSearch "
+    "(\"select:PushNotification\"), send \"Swing Desk: {SHORT} was missed and could not be made up; open the Swing Desk "
+    "chat\", put that on ISSUES too, and carry on with step 1.\n")
+LEARNING_COVER = (
+    '0. First make up a missed post-close scan (this review is what covers it; the scan has no backup task). Load '
+    'ArtifactData with ToolSearch if needed, then ArtifactData action "query" on url {ARTIFACT}, collection "scans", query '
+    '{"order_by": {"field": "started_at", "direction": "desc"}, "limit": 6}, out_dir "/tmp/g" (the documents are large, so '
+    'keep them on disk; if the reply is refused as too large, run it again with limit 3), ' + COVER_LIST +
+    'Today\'s post-close scan ran if one of them has mode "postclose", a started_at today (Pacific) at or after 1:55 PM (on a '
+    'half day, when the market closes at 10:00 AM PT, at or after 10:55 AM) and status "ok", "ok_with_warnings" or "closed". '
+    'If it ran, carry on with step 1. If it did not, run it now, before the review: tomorrow\'s orders come from it. '
+    + COVER_FROM_REPO.replace("{WHAT}", "post-close scan").replace("{FILE}", "postclose.md")
+    .replace("{LATE_NOTE}", "The post-close scan (2:05 PM) had not run; the daily review ran it first.")
+    .replace("{MADE_UP}", "today's post-close setup scan had not run, so I ran it").replace("{SHORT}", "today's post-close scan"))
+WEEKEND_COVER = (
+    '0. First make up a missed weekly recalibration (this refresh is what covers it; the recalibration has no backup task). '
+    'Load ArtifactData with ToolSearch if needed, then ArtifactData action "query" on url {ARTIFACT}, collection "journal", '
+    'query {"order_by": {"field": "date", "direction": "desc"}, "limit": 6}, out_dir "/tmp/g" (the documents are large, so '
+    'keep them on disk; if the reply is refused as too large, run it again with limit 3), ' + COVER_LIST +
+    'This week\'s recalibration ran if one of those documents has an id ending in "-weekly" and a date of yesterday or today '
+    '(Pacific). If it ran, carry on with step 1. If it did not, run it now, before the refresh, so the setups are scored by '
+    'this week\'s strategies. '
+    + COVER_FROM_REPO.replace("{WHAT}", "Saturday recalibration").replace("{FILE}", "weekly.md")
+    .replace("{LATE_NOTE}", "Saturday's weekly recalibration had not run; the Sunday refresh ran it first.")
+    .replace("{MADE_UP}", "Saturday's weekly recalibration had not run, so I ran it").replace("{SHORT}", "the weekly recalibration"))
+
 MODES = {
     "premarket": {
         "MODE": "premarket", "MODE_LABEL": "pre-market check (before the 6:30 AM PT open)",
@@ -191,11 +235,11 @@ MODES = {
                            "at the top of the digest."),
         "NEWS_STEP": NEWS_ENTRIES, "PROGRESS_BLOCK": "", "SCAN_ARGS": ""},
     "weekend": {
-        "MODE": "auto", "MODE_LABEL": ("weekend refresh of the next session's setups (runs Sunday afternoon: after Saturday's recalibration "
-                                  "and its Sunday-morning backup, so the setups are scored by this week's strategies, and late enough "
-                                  "that the news check covers the whole weekend)"),
+        "MODE": "auto", "MODE_LABEL": ("weekend refresh of the next session's setups (runs Sunday afternoon: after Saturday's recalibration, "
+                                  "which step 0 makes up first if it was missed, so the setups are scored by this week's strategies, "
+                                  "and late enough that the news check covers the whole weekend)"),
         "FRESHNESS_RULE": "Use the newest data; there is nothing to wait for on a weekend.",
-        "NEWS_STEP": NEWS_ENTRIES, "PROGRESS_BLOCK": "", "SCAN_ARGS": ""},
+        "NEWS_STEP": NEWS_ENTRIES, "PROGRESS_BLOCK": "", "SCAN_ARGS": "", "START_GUARD": WEEKEND_COVER},
     "manual": {
         "MODE": "auto", "MODE_LABEL": "on-demand scan (I pressed Scan now on the dashboard)",
         "FRESHNESS_RULE": "Use the newest data. During market hours, if intraday_asof is more than 45 minutes old, re-clone the data branch once after 5 minutes.",
@@ -216,7 +260,8 @@ def _holidays() -> str:
 WEEKDAY_CLOSED = ('If today\'s Pacific date is a Saturday or Sunday, or one of these US market holidays: {HOLIDAYS}, end with '
                   'exactly: "Market closed today; nothing to check."')
 
-# backup checks: each runs after a scheduled task and re-runs it if it failed or never ran.
+# backup check: only the pre-market check has one since Dec 14, 2026 (see COVER above); it runs after the task and
+# re-runs it if it failed or never ran.
 # TARGET_ID is the scheduled task it backs up (to tell "still running" from "never ran").
 BACKUPS = {
     "backup_premarket": {
@@ -226,48 +271,6 @@ BACKUPS = {
                        '"ok_with_warnings" or "closed".'),
         "OK_LINE": "today's pre-market check ran at <its start time, e.g. 5:19 AM PT>.",
         "URGENCY": "The market opens at 6:30 AM PT, so go straight to it. "},
-    "backup_preclose": {
-        "TARGET_ID": "trig_015vu682N2v147NyT2kAdSLJ", "TARGET": "preclose", "TARGET_LABEL": "today's pre-close exit scan", "DUE": "12:25 PM PT", "CHECK_COLLECTION": "scans",
-        "CHECK_ORDER": "started_at", "CLOSED_RULE": WEEKDAY_CLOSED,
-        "CHECK_RULE": ('It ran if one of those scans has mode "preclose" or "postclose", a started_at today at or after 12:20 PM '
-                       '(on a half day, when the market closes at 10:00 AM PT, at or after 9:15 AM), and status "ok", '
-                       '"ok_with_warnings" or "closed".'),
-        "OK_LINE": "today's pre-close scan ran at <its start time, e.g. 12:27 PM PT>.",
-        "URGENCY": "The market closes at 1:00 PM PT, so go straight to it. "},
-    "backup_postclose": {
-        "TARGET_ID": "trig_01VJiBMjH2dJJnBrAaTr9BcX", "TARGET": "postclose", "TARGET_LABEL": "today's post-close setup scan", "DUE": "2:05 PM PT", "CHECK_COLLECTION": "scans",
-        "CHECK_ORDER": "started_at", "CLOSED_RULE": WEEKDAY_CLOSED,
-        "CHECK_RULE": ('It ran if one of those scans has mode "postclose", a started_at today at or after 1:55 PM (on a half day '
-                       'at or after 10:55 AM), and status "ok", "ok_with_warnings" or "closed".'),
-        "OK_LINE": "today's post-close scan ran at <its start time, e.g. 2:17 PM PT>.", "URGENCY": ""},
-    "backup_learning": {
-        "TARGET_ID": "trig_01V9Hsf7VTMtsod6AoHQnyiP", "TARGET": "learning", "TARGET_LABEL": "today's daily learning review", "DUE": "3:12 PM PT", "CHECK_COLLECTION": "journal",
-        "CHECK_ORDER": "date", "CLOSED_RULE": WEEKDAY_CLOSED,
-        "CHECK_RULE": ('It ran if one of those documents has date equal to today (YYYY-MM-DD) and an id that is the date alone or the date '
-                       'plus a time (such as 2026-11-16-1513), AND it finished: ArtifactData action "get" on the same url, collection '
-                       '"learning", doc_id "review_log", out_dir "/tmp/bk2", then `python3 -c "import json,glob; '
-                       '[print(sorted((d.get(\'data\') or d).get(\'days\', {}))[-3:]) for d in (json.load(open(f)) for f in '
-                       'glob.glob(\'/tmp/bk2/**/*.json\', recursive=True))]"` must list today\'s date (the review marks the day '
-                       'there in its last step). Ids ending in "-weekly", "-checks" or "-checks-" plus a number are other runs and do '
-                       'not count. A review with a journal document and no finished mark is still running or stopped part-way (its '
-                       'research, promotion check, lessons, weak-spot work and project docs come after the journal): it has not run. '
-                       'Step D tells the two apart, and step E then carries out the whole review again from step 1 (what the first '
-                       'attempt saved is replaced by version, not doubled).'),
-        "OK_LINE": "today's daily review ran and finished (journal <its id>).", "URGENCY": "", "WAIT_MIN": "45"},
-    "backup_weekly": {
-        "TARGET_ID": "trig_01QZiuM65EDHm187zYcSY7Kk", "TARGET": "weekly", "TARGET_LABEL": "this week's Saturday recalibration", "DUE": "Saturday 10:14 AM PT",
-        "CHECK_COLLECTION": "journal", "CHECK_ORDER": "date",
-        "CLOSED_RULE": "This check runs on Sunday; there is no closed-day rule.",
-        "CHECK_RULE": 'It ran if one of those documents has an id ending in "-weekly" and a date of yesterday or today.',
-        "OK_LINE": "this week's recalibration ran (journal <its id>).", "URGENCY": ""},
-    "backup_weekend": {
-        "TARGET_ID": "trig_01XGcnEVgDkEYRGBoFe9xijx", "TARGET": "weekend", "TARGET_LABEL": "this Sunday's weekend refresh",
-        "DUE": "Sunday 4:17 PM PT", "CHECK_COLLECTION": "scans", "CHECK_ORDER": "started_at",
-        "CLOSED_RULE": ("This check runs on Sunday; there is no closed-day rule (the refresh scores the next session's setups "
-                        "even when Monday is a market holiday)."),
-        "CHECK_RULE": ('It ran if one of those scans has mode "postclose", a started_at today at or after 4:05 PM, and status '
-                       '"ok" or "ok_with_warnings" (a Scan now pressed after 4:05 PM today counts too: it is the same refresh).'),
-        "OK_LINE": "this Sunday's weekend refresh ran at <its start time, e.g. 4:20 PM PT>.", "URGENCY": ""},
 }
 
 
@@ -293,7 +296,7 @@ def main():
         txt = txt.replace("{MODE}", vals["MODE"])
         (out / f"{name}.md").write_text(txt)
     for name in ("learning", "weekly", "checks"):   # checks: the promotion and tier checks on demand (ops/checks_prompt.md)
-        (out / f"{name}.md").write_text(fill((HERE / f"{name}_prompt.md").read_text(), common))
+        (out / f"{name}.md").write_text(fill(fill((HERE / f"{name}_prompt.md").read_text(), {"COVER": LEARNING_COVER if name == "learning" else ""}), common))
     backup_t = (HERE / "backup_prompt.md").read_text()
     for name, vals in BACKUPS.items():
         target = (out / f"{vals['TARGET']}.md").read_text().strip()
@@ -302,7 +305,7 @@ def main():
         (out / f"{name}.md").write_text(txt.replace("{TARGET_PROMPT}", target))
     for f in sorted(out.glob("*.md")):
         left = [s for s in ("{MODE", "{OWNER}", "{ARTIFACT}", "{NEWS_STEP}", "{PROGRESS_BLOCK}", "{SCAN_ARGS}", "{SETUP}", "{START_GUARD}",
-                            "{TARGET", "{DUE}", "{CHECK_", "{OK_LINE}", "{URGENCY}", "{CLOSED_RULE}", "{HOLIDAYS}", "{TARGET_ID}", "{WAIT_MIN}") if s in f.read_text()]
+                            "{TARGET", "{DUE}", "{CHECK_", "{COVER}", "{WHAT}", "{FILE}", "{LATE_NOTE}", "{MADE_UP}", "{SHORT}", "{OK_LINE}", "{URGENCY}", "{CLOSED_RULE}", "{HOLIDAYS}", "{TARGET_ID}", "{WAIT_MIN}") if s in f.read_text()]
         print(f.name, len(f.read_text()), "unfilled:" if left else "ok", *left)
 
 

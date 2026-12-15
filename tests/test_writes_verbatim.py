@@ -48,7 +48,7 @@ def test_a_retyped_minute_is_caught_before_anything_is_sent(tmp_path, capsys):
 
 
 def test_every_prompt_that_sends_research_or_lesson_writes_uses_the_printed_chunks():
-    for f in ("learning.md", "backup_learning.md", "checks.md", "weekly.md", "backup_weekly.md"):
+    for f in ("learning.md", "checks.md", "weekly.md"):
         txt = (ROOT / "ops" / "generated" / f).read_text()
         assert "python3 -m engine.writes show" in txt and "never type a doc id, a time or a file path" in txt, f
     learn = (ROOT / "ops" / "learning_prompt.md").read_text()
@@ -59,7 +59,7 @@ def test_no_scheduled_prompt_sends_a_writes_file_any_other_way():
     """Nov 19 follow-up: every scheduled task that saves (scans, backups, review, checks, weekly) uses the printed
     chunks; a template that mentions a writes file and a batch without engine.writes show fails here."""
     gen = sorted((ROOT / "ops" / "generated").glob("*.md"))
-    assert len(gen) >= 15
+    assert len(gen) >= 11
     for f in gen:
         txt = f.read_text()
         if "writes.json" in txt and '"batch"' in txt:

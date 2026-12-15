@@ -22,10 +22,10 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
   personal details) is the source of record and the fallback.
 - **Market data**: a GitHub Action refreshes prices every 10 minutes on trading days into the public data branch;
   a daily bar counts only once its regular session is over (overnight trading from Dec 7, 2026 changes nothing).
-- **Scheduled tasks** (this project only; their ids are in ops/schedule.json): pre-market check 5:17 AM (backup
-  5:47), pre-close scan 12:25 PM (backup 12:38), post-close scan 2:05 PM (backup 2:53), daily learning review 3:12
-  PM (backup 4:23), weekly recalibration Saturday 10:14 AM (backup Sunday 10:23), weekend refresh Sunday 4:17 PM
-  (backup 5:07), Scan now (dashboard button), promotion and wider-list checks (on demand), and one early pre-close
+- **Scheduled tasks** (this project only; their ids are in ops/schedule.json): pre-market check 5:17 AM (its backup
+  check 5:47, the only backup check since Dec 14, 2026), pre-close scan 12:25 PM and late check 12:47 PM, post-close
+  scan 2:05 PM, daily learning review 3:12 PM, weekly recalibration Saturday 10:14 AM, weekend refresh Sunday 4:17 PM,
+  Scan now (dashboard button), promotion and wider-list checks (on demand), and one early pre-close
   scan per half day (listed in engine/calendar.py HALF_DAY_SCANS; the post-close scan warns 45 days ahead).
 - **Project docs**: this one, the Learning Journal and the Strategy Playbook, plus a digest per year of the first
   two. The engine writes the Journal and this doc from the database (engine/docs.py); the weekly recalibration
@@ -41,10 +41,11 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
    get that document first and put its version there. Nothing a machine wrote is retyped by hand.
 4. Read the saves back. Anything that failed, was refused, retried or fell back is a run problem: it leads the
    email and its headline, shows as a red banner on the dashboard and, for runs without an email, goes out as a
-   phone alert. A backup check re-runs a run that failed or never ran.
+   phone alert. A missed run is made up by the next task: the late check sends what a missed pre-close scan would
+   have, the daily review runs a missed post-close scan first, Sunday's refresh runs a missed recalibration first, the
+   next daily review covers a missed one; the pre-market check has a backup check (nothing else runs before the open).
 5. A daily review is done only when it reached its last step: that step marks the day in learning/review_log. The
-   backup check runs a review again when its journal is there and the mark is not, and the next day's review
-   reports a missing mark as a run problem. Every scan and review also records whether the engine copy it loaded
+   next day's review covers a review with no mark (it works on the whole record) and reports it once. Every scan and review also records whether the engine copy it loaded
    matches the published one (its "engine" field: matches_published).
 
 ## News on what you hold
@@ -240,7 +241,7 @@ Nothing is kept only to be stored: every daily review starts from the whole hist
   during 12:20-12:45, 2:00-2:30 or 3:10-3:40 PM on weekdays, or around the Saturday 10:14 AM, Sunday 10:23 AM and
   Sunday 4:17 / 5:07 PM runs and the 5:17 / 5:47 AM checks.
 - **Prompt changes** are rolled out from the chat (scheduled runs cannot change scheduled tasks) with the exact
-  text of ops/generated/<file>.md, task and backup together, in the same sitting as the engine change they need.
+  text of ops/generated/<file>.md, the pre-market check and its backup together, in the same sitting as the engine change they need.
 - **One-off notes runs** start at least 10 minutes ahead (check the real time first), write a small receipt to
   the runs collection, and are deleted only after the receipt shows they finished.
 - Never list every scheduled task (others belong to other projects), never change a task's model, never touch

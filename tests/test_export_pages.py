@@ -103,7 +103,7 @@ def test_the_review_knows_a_windowed_export_is_not_every_alert(tmp_path):
 
 def test_no_generated_prompt_asks_for_a_whole_collection_in_one_reply():
     gen = sorted((ROOT / "ops" / "generated").glob("*.md"))
-    assert len(gen) >= 15
+    assert len(gen) >= 11
     for f in gen:
         t = f.read_text()
         assert "limit 1000" not in t and '"limit": 1000' not in t, f.name

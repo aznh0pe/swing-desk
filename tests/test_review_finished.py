@@ -103,22 +103,18 @@ def test_a_missed_review_is_covered_by_the_next_one_and_reported_once():
     assert not (ROOT / "ops" / "generated" / "catchup_learning.md").exists()          # no separate task for this
 
 
-def test_the_backup_check_asks_for_the_finished_mark_and_runs_an_unfinished_review_again():
+def test_an_unfinished_review_is_covered_by_the_next_one_and_the_last_backup_check_is_the_premarket_one():
+    """Dec 14, 2026: the review's backup check was removed with four others. A review that never ran, or stopped before
+    its last step, is covered by the next review (unfinished_review / review_mark, tested above)."""
     gen = ROOT / "ops" / "generated"
-    b = (gen / "backup_learning.md").read_text()
-    assert 'collection "learning", doc_id "review_log"' in b and "AND it finished" in b
-    assert "A review with a journal document and no finished mark is still running or stopped part-way" in b
-    assert "until it shows up or 45 minutes have passed" in b
-    assert "today's daily review ran and finished (journal <its id>)." in b
-    for other in ("backup_premarket", "backup_preclose", "backup_postclose", "backup_weekly", "backup_weekend"):
-        t = (gen / f"{other}.md").read_text()
-        assert "until it shows up or 20 minutes have passed" in t and "review_log" not in t and "{WAIT_MIN}" not in t
+    assert sorted(f.name for f in gen.glob("backup_*.md")) == ["backup_premarket.md"]
+    t = (gen / "backup_premarket.md").read_text()
+    assert "until it shows up or 20 minutes have passed" in t and "review_log" not in t and "{WAIT_MIN}" not in t
     learn = (gen / "learning.md").read_text()
     assert '"account_room" says where a new strategy can add to the account' in learn
     assert "every weakness and every unused opportunity" in learn and '"Weak spots and opportunities"' in learn
     assert 'the "Performance:", "Week check:", "Account:" and "Free slots:" lines from insights' in learn
     assert "The number of positions, the position size and the risk per trade are my settings" in learn
-    assert b.rstrip().endswith(learn.rstrip()[-400:])                          # the backup carries the review's own text
 
 
 def test_a_run_records_whether_its_engine_copy_is_the_published_one(tmp_path):

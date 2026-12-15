@@ -68,7 +68,7 @@ def test_backups_list_every_upcoming_holiday(tmp_path):
         if d < dt.date.today().isoformat():
             continue
         label = dt.date.fromisoformat(d).strftime("%a %b %-d %Y")
-        for key in ("premarket", "preclose", "postclose", "learning"):
+        for key in ("premarket",):   # the only backup check left (Dec 14, 2026)
             assert label in fresh[f"backup_{key}"], (key, label)
 
 
@@ -76,23 +76,28 @@ def test_project_doc_saves_name_a_folder_the_save_accepts(tmp_path):
     """Nov 16: the daily review prepared the Learning Journal under /tmp/sd/pj and the project save refused it
     (it only takes a file inside the session's working folder). Every step that saves a project doc says so."""
     fresh = _build(tmp_path)
-    for name in ("learning", "backup_learning", "weekly", "backup_weekly"):
+    for name in ("learning", "weekly"):
         text = fresh[name]
         assert "project_write" in text
         assert "session's working folder" in text and "A file under /tmp or $W is refused" in text, name
         assert "$W/pj" not in text, name
 
 
-def test_the_backup_review_check_ignores_other_journal_entries(tmp_path):
-    """A promotion-check entry written earlier the same day must not pass for the daily review."""
-    text = _build(tmp_path)["backup_learning"]
-    assert '"-weekly", "-checks" or "-checks-" plus a number' in text
+def test_the_dashboard_and_the_engine_tell_a_daily_review_from_other_journal_entries():
+    """A promotion-check or weekly entry written the same day must not pass for the daily review (the backup check that
+    carried this rule was removed on Dec 14, 2026; the dashboard's run health and engine.attention still apply it)."""
+    page = (ROOT / "dashboard" / "index.html").read_text()
+    assert r"!/-(weekly|checks(-\d+)?)$/.test(String(x.id))" in page
+    sys.path.insert(0, str(ROOT))
+    from engine import attention as A
+    assert A._journal_kind({"id": "2026-12-14-1514"}) == "daily" and A._journal_kind({"id": "2026-12-14-checks-2"}) != "daily"
+    assert A._journal_kind({"id": "2026-12-12-weekly"}) == "weekly"
 
 
 def test_the_review_moves_history_to_the_vault_and_writes_the_docs_through_the_engine(tmp_path):
     """Dec 1, 2026: history goes to the vault, the project docs are rendered by engine.docs, principles weekly."""
     fresh = _build(tmp_path)
-    for name in ("learning", "backup_learning"):
+    for name in ("learning",):
         t = fresh[name]
         assert "python3 -m engine.docs daily --state $W/state --vault $W/hk/vault --entry $W/entry.md --out $W/docs --files $F" in t
         assert "a chunk marked ON URL <the vault> goes to the vault, never the dashboard" in t and "VAULT NOT READ" in t
@@ -102,16 +107,35 @@ def test_the_review_moves_history_to_the_vault_and_writes_the_docs_through_the_e
         # Dec 1, 2026 (the owner: "if you don't look at all this information and data, how can you get better?")
         assert '"track_record" (every strategy' in t and '"calibration_log" (every parameter change' in t
         assert "Read all four before designing anything" in t
-    for name in ("weekly", "backup_weekly"):
+    for name in ("weekly",):
         assert "python3 -m engine.lessons save-principles --state $W/state --file $W/principles.json --out $W/pr" in fresh[name]
 
 
 def test_the_daily_review_studies_and_records_every_weak_spot_it_finds(tmp_path):
     """Dec 2, 2026 (the owner: would you have fixed the weak spot if I had not told you to? never let it happen again)."""
     fresh = _build(tmp_path)
-    for name in ("learning", "backup_learning"):
+    for name in ("learning",):
         t = fresh[name]
         assert "g. Weak spots (every trading day" in t and "never a suggestion for me to look into" in t
         assert "python3 -m engine.weakspots act --doc $W/out/docs/learning/weakspots.json --key <key>" in t
         assert "one of the day's ideas is built to fix it (step g)" in t
         assert "never on the live sample alone" in t and "the weak spots and opportunities worked on today" in t
+
+
+def test_a_missed_run_is_made_up_by_the_next_task_and_only_the_premarket_check_keeps_a_backup(tmp_path):
+    """Dec 14, 2026: no backup check had run anything in 26 trading days and 6 weekends, so five of the six were removed.
+    The daily review runs a missed post-close scan first, Sunday's refresh a missed recalibration, both from the repo's own
+    instruction files; the late pre-close check needs no step (the engine sends everything not sent earlier)."""
+    fresh = _build(tmp_path)
+    sched = json.loads((ROOT / "ops" / "schedule.json").read_text())
+    assert list(sched["backups"]) == ["premarket"] and "backup_premarket" in fresh
+    assert not [k for k in fresh if k.startswith("backup_") and k != "backup_premarket"]
+    lr, wk = fresh["learning"], fresh["weekend"]
+    assert lr.index("0. First make up a missed post-close scan") < lr.index("1. Setup")
+    assert "/tmp/sd-prompt/ops/generated/postclose.md" in lr and 'mode "postclose"' in lr.split("1. Setup")[0]
+    assert wk.index("0. First make up a missed weekly recalibration") < wk.index("1. Setup")
+    assert "/tmp/sd-prompt/ops/generated/weekly.md" in wk and 'id ending in "-weekly"' in wk
+    for name in ("weekly", "checks", "postclose", "premarket", "preclose"):
+        assert "First make up a missed" not in fresh[name], name
+    for f in ("postclose.md", "weekly.md"):          # what a covering run reads must exist in the repo
+        assert (ROOT / "ops" / "generated" / f).exists()

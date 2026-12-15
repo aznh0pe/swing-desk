@@ -85,9 +85,10 @@ def test_the_summary_counts_the_late_check_as_its_own_run_from_monday():
     scans.append({"mode": "preclose", "late_check": True, "started_at": "2026-12-07T12:48:00-08:00", "status": "ok"})
     r = {x["key"]: x for x in A.run_states(scans, [], mon_eve.date(), mon_eve)}
     assert r["preclose_late"]["state"] == "ok" and r["preclose"]["text"] == "ran 12:26 PM"
-    # a late check alone does not pass for the 12:25 PM scan
+    # a late check alone does not pass for the 12:25 PM scan: it covers it (Dec 14, 2026: it sends everything no
+    # earlier run sent today, so the scan's backup check was removed), which is neither "ran" nor a missed run
     r = {x["key"]: x for x in A.run_states(scans[1:], [], mon_eve.date(), mon_eve)}
-    assert r["preclose"]["state"] != "ok"
+    assert r["preclose"]["state"] == "covered" and r["preclose"]["text"] == "did not run; the late check at 12:48 PM sent its alerts"
     # before Mon Dec 7 it is not expected
     fri = dt.datetime(2026, 12, 4, 18, 13, tzinfo=cal.PT)
     assert "preclose_late" not in {x["key"] for x in A.run_states([], [], fri.date(), fri)}

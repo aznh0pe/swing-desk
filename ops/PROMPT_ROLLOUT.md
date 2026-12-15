@@ -139,3 +139,18 @@ A morning catch-up task (trig_011tdDrRAfG4piADtBjq1rMh) was created at 3:51 PM a
 owner's word: it overlapped what the desk already has. A review that failed the same day is re-run by its 4:23 PM
 backup; a review that never ran (Fri Dec 11: nothing ran that afternoon) is covered by the next review, which works
 on the whole record, says so once and marks the session in learning/review_log (engine/docs.py). No prompt changed.
+
+## Dec 14, 2026 (evening): five backup checks removed; a missed run is made up by the next existing task
+Measured Nov 6 to Dec 14 (26 trading days, 6 weekends): no backup check ever ran anything, and the Dec 11 outage stopped
+the backups with the runs. The owner asked for them to go and for the cover to live in existing tasks.
+- Pre-close scan: covered by the 12:47 PM late check with no prompt change (engine.scan --late sends every setup and
+  position alert no earlier run sent today). Half days have no late check: nothing covers the 9:20 AM one-off.
+- Post-close scan: learning.md gained step 0 (runs ops/generated/postclose.md from the repo when today's scan is missing).
+- Weekly recalibration: weekend.md gained step 0 (runs ops/generated/weekly.md from the repo when it is missing).
+- Daily review: the next review covers it (engine/docs.py, earlier the same day).
+- Sunday refresh: nothing; Friday's setups stand and Monday's pre-market check re-checks every order.
+- Pre-market check: keeps backup_premarket (trig_01WA17hiGscrK1sLsnnpwjEW); nothing else runs before the open.
+Rollout order: publish engine and dashboard, update learning (trig_01V9Hsf7VTMtsod6AoHQnyiP) and weekend
+(trig_01XGcnEVgDkEYRGBoFe9xijx) with the exact generated text, then delete the five backups (ids in ops/schedule.json
+"removed"). A backup is deleted only after its cover is live. A covering prompt reads the made-up run's instructions
+from the repo at run time, so ops/generated/postclose.md and weekly.md must stay on main.
