@@ -134,10 +134,8 @@ dashboard copy of the engine failed to load had no second way to get it. 1b now 
 branch with git (git already works in every run: the data branch is cloned that way), tested from the chat: same
 engine fingerprint as the dashboard copy. Only the 1b lines changed, in every generated prompt.
 
-## Dec 14, 2026: morning catch-up for a missed daily review (new task)
-- [x] catch-up learning  trig_011tdDrRAfG4piADtBjq1rMh (catchup_learning.md, created 3:51 PM; 3:49 AM PT Tue-Sat)
-On Fri Dec 11 nothing ran after 12:30 PM, so neither the daily review nor its 4:23 PM backup existed that day; the
-review was made up from the chat on Saturday and the next review still reported it missing (the mark was under
-Saturday's date). The check now runs the morning after every trading day and makes a missed review up by itself.
-Its step E reads the review's instructions from ops/generated/learning.md in the repo at run time, so a change to
-the learning prompt needs no second rollout here. No other prompt changed.
+## Dec 14, 2026: no extra task for a missed daily review
+A morning catch-up task (trig_011tdDrRAfG4piADtBjq1rMh) was created at 3:51 PM and removed the same evening at the
+owner's word: it overlapped what the desk already has. A review that failed the same day is re-run by its 4:23 PM
+backup; a review that never ran (Fri Dec 11: nothing ran that afternoon) is covered by the next review, which works
+on the whole record, says so once and marks the session in learning/review_log (engine/docs.py). No prompt changed.

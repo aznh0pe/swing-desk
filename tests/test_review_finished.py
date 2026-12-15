@@ -51,8 +51,8 @@ def test_the_next_review_reports_a_review_that_did_not_finish():
     assert DC.unfinished_review(log, days, "2026-12-04") is None
     assert DC.unfinished_review(log, days, "2026-12-03") is None             # Dec 2 was before the log began
     miss = DC.unfinished_review({"since": "2026-12-03", "days": {}}, days, "2026-12-04")
-    assert miss.startswith("Review check: the daily review of 2026-12-03 did not reach its last step")
-    assert "Tell Claude in the Swing Desk chat." in miss
+    assert miss.startswith("Review check: the daily review of 2026-12-03 did not run or did not reach its last step")
+    assert "Today's review covers it" in miss and "Nothing for you to do." in miss
     part = DC.unfinished_review({"since": "2026-12-03", "days": {"2026-12-03": dict(ok, research=False, weak_spots=False)}}, days, "2026-12-04")
     assert "finished, but its journal entry has no word of the research results, the weak spots" in part
     src = (ROOT / "engine" / "calibrate.py").read_text()
@@ -68,7 +68,7 @@ def test_a_catch_up_review_covers_the_session_it_made_up_for(tmp_path, monkeypat
     log = {"since": "2026-12-03", "days": {"2026-12-10": ok, "2026-12-12": ok}}      # the live log on Dec 14
     assert DC.unfinished_review(log, days, "2026-12-14") is None                      # Saturday's catch-up covers Friday
     assert DC.unfinished_review({"since": "2026-12-03", "days": {"2026-12-10": ok}}, days, "2026-12-14").startswith(
-        "Review check: the daily review of 2026-12-11 did not reach its last step")   # a real gap is still reported
+        "Review check: the daily review of 2026-12-11 did not run")                   # a real gap is still reported
     part = DC.unfinished_review({"since": "2026-12-03", "days": {"2026-12-12": dict(ok, lessons=False)}}, days, "2026-12-14")
     assert "the lessons" in part                                                      # and a catch-up missing a part too
     # from now on the mark goes on the session the review covers, with the day it was made up
@@ -78,14 +78,29 @@ def test_a_catch_up_review_covers_the_session_it_made_up_for(tmp_path, monkeypat
     mon = dt.datetime(2026, 12, 14, 15, 27, tzinfo=DC.cal.PT)
     doc, _, _ = DC.review_mark(None, [ENTRY], DC.cal.last_completed_session(mon), now=mon)
     assert "caught_up_on" not in doc["days"]["2026-12-14"]                            # an ordinary review: today
-    tue = dt.datetime(2026, 12, 15, 3, 55, tzinfo=DC.cal.PT)                          # the next morning's catch-up
-    assert DC.cal.last_completed_session(tue) == dt.date(2026, 12, 14)
     assert "today or cal.last_completed_session()" in (ROOT / "engine" / "docs.py").read_text()
-    gen = (ROOT / "ops" / "generated" / "catchup_learning.md").read_text()
-    assert "the last US trading session that finished before now" in gen and "must list S or a later date" in gen
-    # the review's own instructions come from the repo at run time: always the live ones, nothing to roll out twice
-    assert "/tmp/sd-prompt/ops/generated/learning.md" in gen and len(gen) < 6000
-    assert (ROOT / "ops" / "generated" / "learning.md").read_text().startswith("Run the Swing Desk daily learning review")
+
+
+def test_a_missed_review_is_covered_by_the_next_one_and_reported_once():
+    """Dec 14, 2026 (the owner: is another scheduled task really needed? no). The next review covers a session whose
+    review never ran: it says so once, marks the session, and no later review reports it again."""
+    ok = {"finished_at": "x", "research": True, "weak_spots": True, "lessons": True, "promotion": True}
+    days = ["2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"]
+    log = {"since": "2026-12-03", "days": {"2026-12-10": ok}}
+    msg = DC.unfinished_review(log, days, "2026-12-14")                               # Monday's review: Friday was missed
+    assert "2026-12-11" in msg and "Today's review covers it" in msg and "Tell Claude" not in msg
+    import tempfile, os
+    with tempfile.TemporaryDirectory() as st:
+        os.makedirs(os.path.join(st, "learning"))
+        with open(os.path.join(st, "learning", "review_log.json"), "w") as f:
+            json.dump({"id": "review_log", "data": dict(log, id="review_log"), "version": 3}, f)
+        mon = dt.datetime(2026, 12, 14, 15, 27, tzinfo=DC.cal.PT)
+        doc, ver, exists = DC.review_mark(st, [ENTRY], dt.date(2026, 12, 14), now=mon)
+    assert exists and doc["days"]["2026-12-11"]["covered_by"] == "2026-12-14" and doc["days"]["2026-12-11"]["missed"]
+    assert "covered_by" not in doc["days"]["2026-12-14"] and "covered_by" not in doc["days"]["2026-12-10"]
+    assert DC.unfinished_review(doc, days, "2026-12-15") is None                      # Tuesday: Monday finished
+    assert DC.unfinished_review(doc, ["2026-12-10", "2026-12-11"], "2026-12-12") is None   # and Friday is not reported twice
+    assert not (ROOT / "ops" / "generated" / "catchup_learning.md").exists()          # no separate task for this
 
 
 def test_the_backup_check_asks_for_the_finished_mark_and_runs_an_unfinished_review_again():

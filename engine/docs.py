@@ -162,6 +162,18 @@ def review_mark(state_dir, entries: list, today: dt.date, now=None):
                                "weak_spots": "weak spot" in low, "lessons": "lesson" in low, "promotion": "promot" in low}
     if stamp.date() != today:                    # a catch-up: the review of that session was run on a later day
         days[today.isoformat()]["caught_up_on"] = stamp.date().isoformat()
+    # Dec 14, 2026 (the owner: no extra task for this): a session whose review never ran is covered by the next
+    # review that does, because every review works on the whole record (trades, grades, weak spots, promotion
+    # check); only that day's research tests are lost. The review that covers it says so once (unfinished_review)
+    # and marks it here, so no later review reports it again.
+    since = str(doc.get("since") or today.isoformat())
+    d = cal.prev_trading_day(today)
+    for _ in range(10):
+        k = d.isoformat()
+        if k < since or k in days:
+            break
+        days[k] = {"covered_by": today.isoformat(), "finished_at": stamp.isoformat(timespec="seconds"), "missed": True}
+        d = cal.prev_trading_day(d)
     # Dec 3, 2026 (the owner: nothing memory or storage capped): a day that leaves the 45-day window is counted into
     # its year (how many reviews finished, how many research tests, and the dates of any that finished without one of
     # their parts), so the document keeps the whole history in a line a year; the day-by-day rows of every week are in
@@ -202,9 +214,12 @@ def unfinished_review(log: dict | None, sessions: list, today: str) -> str | Non
         later = [k for k in sorted(days) if last < k < today]
         d = days[later[-1]] if later else None
     if d is None:
-        return (f"Review check: the daily review of {last} did not reach its last step, and its backup check did not "
-                "finish it either: that day's research, promotion check, lessons, weak-spot work or journal entry may "
-                "be missing. Tell Claude in the Swing Desk chat.")
+        return (f"Review check: the daily review of {last} did not run or did not reach its last step, and its backup "
+                "check did not finish it either. Today's review covers it: the trades, grades, weak spots and the "
+                "promotion check are worked out from the whole record, so nothing from that day is lost except its "
+                "research tests. Nothing for you to do.")
+    if d.get("covered_by"):                      # reported once by the review that covered it
+        return None
     gaps = [name for key, name in (("research", "the research results"), ("weak_spots", "the weak spots"),
                                    ("lessons", "the lessons"), ("promotion", "the promotion check")) if not d.get(key)]
     if gaps:
