@@ -48,9 +48,10 @@ from . import portfolio as PF
 #   pre-market check     its own backup check at 5:47 AM (nothing else runs before the open)
 #   pre-close scan       the 12:47 PM late check: it sends every setup and position alert no earlier run sent today
 #   post-close scan      the daily review (3:12 PM) runs the scan first when it is missing
-#   daily review         the next daily review (engine.docs review_mark / unfinished_review)
+#   daily review         the 5:37 PM snapshot run runs it when it has no finished mark (ops/snapshot_prompt.md step 8);
+#                        if that fails too, the next daily review covers it (engine.docs)
 #   weekly recalibration Sunday's 4:17 PM refresh runs it first when it is missing
-#   Sunday refresh       nothing: Friday's setups stand and Monday's pre-market check re-checks every order
+#   Sunday refresh       the 5:37 PM snapshot run runs it when it is missing (ops/snapshot_prompt.md step 8)
 RUNS = [
     {"key": "premarket", "label": "Pre-market check", "at": "05:17", "from": "05:05", "backup": "05:47", "dur": 20, "modes": ["premarket"]},
     {"key": "preclose", "label": "Pre-close exit scan", "at": "12:25", "from": "12:20", "backup": "12:47", "dur": 13,
@@ -61,14 +62,13 @@ RUNS = [
      "modes": ["preclose"], "late": True, "full_days_only": True, "no_backup": True, "since": "2026-12-07"},
     {"key": "postclose", "label": "Post-close setup scan", "at": "14:05", "from": "13:55", "backup": "15:12", "dur": 45,
      "cover": "the daily review (3:12 PM)", "modes": ["postclose"], "half": {"from": "10:55"}},
-    {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "15:12", "dur": 50, "journal": True,
-     "no_backup": True, "missed_text": "it did not run; the next daily review covers it"},
+    {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "17:37", "dur": 60, "journal": True,
+     "cover": "the 5:37 PM snapshot run"},
 ]
 WEEKLY = {"key": "weekly", "label": "Weekly recalibration", "at": "10:14", "backup": "16:17", "dur": 105,
           "cover": "Sunday's 4:17 PM refresh"}
 WEEKEND = {"key": "weekend", "label": "Weekend refresh of next week's setups", "at": "16:17", "from": "16:05",
-           "backup": "16:17", "dur": 45, "no_backup": True,
-           "missed_text": "it did not run; Friday's setups stand and Monday's 5:17 AM check re-checks every order"}
+           "backup": "17:37", "dur": 45, "cover": "the 5:37 PM snapshot run"}
 MORNING_BEFORE = "12:00"      # a digest made before noon (PT) is the morning one
 ASK_SESSIONS = 3              # an order never marked placed is asked about this many sessions (scan.UNMARKED_ASK_SESSIONS)
 EXIT_SESSIONS = 3             # exits waiting for the owner: created within this many sessions

@@ -139,3 +139,13 @@ def test_a_missed_run_is_made_up_by_the_next_task_and_only_the_premarket_check_k
         assert "First make up a missed" not in fresh[name], name
     for f in ("postclose.md", "weekly.md"):          # what a covering run reads must exist in the repo
         assert (ROOT / "ops" / "generated" / f).exists()
+
+
+def test_the_evening_snapshot_run_makes_up_a_missed_review_or_sunday_refresh():
+    """Dec 14, 2026: with their backup checks gone, the 5:37 PM snapshot run (an existing task) runs a daily review that has
+    no finished mark and a Sunday refresh that did not save, from the repo's own instruction files, after its snapshot."""
+    t = (ROOT / "ops" / "snapshot_prompt.md").read_text()
+    assert t.index("7. Alert.") < t.index("8. Make up a missed run (evening run only") < t.index("Final message, one line:")
+    assert 'doc_id "review_log"' in t and "/tmp/sd-prompt/ops/generated/learning.md" in t
+    assert "/tmp/sd-prompt/ops/generated/weekend.md" in t and "cal.is_trading_day(d)" in t
+    assert "The snapshot above is finished and stays as it is" in t and "{FILE}" not in t and "{WHAT}" not in t

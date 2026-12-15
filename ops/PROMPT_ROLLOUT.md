@@ -154,3 +154,11 @@ Rollout order: publish engine and dashboard, update learning (trig_01V9Hsf7VTMts
 (trig_01XGcnEVgDkEYRGBoFe9xijx) with the exact generated text, then delete the five backups (ids in ops/schedule.json
 "removed"). A backup is deleted only after its cover is live. A covering prompt reads the made-up run's instructions
 from the repo at run time, so ops/generated/postclose.md and weekly.md must stay on main.
+
+## Dec 14, 2026 (9:45 PM): the evening snapshot run covers the daily review and the Sunday refresh
+The owner asked whether the gaps left by the removal were closed. Two were closed inside an existing task: the snapshot
+run (trig_017xgnbYgjsqCZXhpLRgcsbF, 3:37 AM and 5:37 PM) gained step 8, evening runs only, after its snapshot is saved:
+on a trading day it runs ops/generated/learning.md from the repo when learning/review_log has no mark for today (reviews
+finish before 3:40 PM), on a Sunday it runs ops/generated/weekend.md when no refresh saved since 4:05 PM. A made-up
+refresh sends its phone alert and fills the dashboard; it is not emailed (the snapshot task has no email). Still open: a
+half day's early pre-close scan (no existing task runs between 9:20 and 10:00 AM).

@@ -43,7 +43,7 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
    email and its headline, shows as a red banner on the dashboard and, for runs without an email, goes out as a
    phone alert. A missed run is made up by the next task: the late check sends what a missed pre-close scan would
    have, the daily review runs a missed post-close scan first, Sunday's refresh runs a missed recalibration first, the
-   next daily review covers a missed one; the pre-market check has a backup check (nothing else runs before the open).
+   5:37 PM snapshot run runs a missed daily review or a missed Sunday refresh; the pre-market check has a backup check (nothing else runs before the open).
 5. A daily review is done only when it reached its last step: that step marks the day in learning/review_log. The
    next day's review covers a review with no mark (it works on the whole record) and reports it once. Every scan and review also records whether the engine copy it loaded
    matches the published one (its "engine" field: matches_published).
