@@ -375,3 +375,12 @@ def test_a_missed_run_is_made_up_by_the_next_task_not_by_a_backup_check():
     late_sun = sun.replace(hour=18, minute=13)
     assert A.run_states([], [], sun.date(), late_sun)[0]["text"] == "it did not run, and Sunday's 4:17 PM refresh did not make it up"
     assert A.run_states([], [], sun.date(), sun.replace(hour=18, minute=30))[1]["text"] == "it did not run, and its second start at 5:17 PM did not make it up"
+
+
+def test_a_closed_question_is_never_asked_again(tmp_path):
+    """Dec 15, 2026: the owner asked to stop asking two questions; a question marked closed is dropped like an answered one."""
+    acct = {"summary": {"over_limit": {"day": "2026-10-06", "positions": 9, "invested": 1.3}, "positions": {"max": 6}}}
+    q = {"items": {"over_limit:2026-09-29": {"status": "closed", "text": "Old question"},
+                   "over_limit:2026-10-06": {"status": "closed"}, "other": {"status": "open", "text": "Still open"}}}
+    out = A.owner_questions(acct, {}, q)
+    assert [x["key"] for x in out] == ["other"]

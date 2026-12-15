@@ -424,7 +424,9 @@ def owner_questions(account: dict, weakspots: dict, questions: dict) -> list:
     """Questions only the owner can answer: days with more open than his settings allow (learning/account), evidence on
     his own settings (the weak-spot tracker's settings items), and questions asked in the chat (learning/questions),
     until each is answered there."""
-    answered = {k for k, v in ((questions or {}).get("items") or {}).items() if v.get("status") == "answered"}
+    # Dec 15, 2026: the owner asked to stop asking two questions he chose not to answer: status "closed" ends a
+    # question as surely as an answer does
+    answered = {k for k, v in ((questions or {}).get("items") or {}).items() if v.get("status") in ("answered", "closed")}
     out = []
     s = (account or {}).get("summary") or {}
     ov, mo = s.get("over_limit"), ((s.get("positions") or {}).get("max") or (account or {}).get("max_open"))
@@ -444,7 +446,7 @@ def owner_questions(account: dict, weakspots: dict, questions: dict) -> list:
                                 "say if you want it changed."})
     have = {x["key"] for x in out}
     for k, q in ((questions or {}).get("items") or {}).items():
-        if q.get("status") != "answered" and k not in have:
+        if q.get("status") not in ("answered", "closed") and k not in have:
             out.append({"key": k, "kind": "question", "asked": q.get("asked"),
                         "text": str(q.get("text")) + (f" (asked {_day(q['asked'])})" if q.get("asked") else "")})
     return out
