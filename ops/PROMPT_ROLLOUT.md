@@ -174,3 +174,8 @@ Owner: a made-up Sunday refresh must be emailed, and a half day's scans are a gi
   instructions). Made for Dec 24, 2026 and Nov 26, 2027. Tracking: engine/calendar.py HALF_DAY_SCANS and
   HALF_DAY_LATE_CHECKS; the post-close scan warns 45 days ahead of a half day that lacks either; when one passes, delete
   its two one-offs, schedule the next half day's two and add its date to both sets and to ops/schedule.json.
+
+## 2026-12-15: attention digest lists every scheduled task's health
+- trig_01133cuNjg6ZqXLUQySRq99i (attention digest 6:13 PM) prompt := ops/attention_prompt.md (step 2b: list_triggers,
+  Swing Desk tasks only, written to tasks.txt; step 3 passes --tasks). Rolled out 1:06 PM PT after engine 56dc420c3a0b
+  was published (dashboard 1797368726-8dc7).
