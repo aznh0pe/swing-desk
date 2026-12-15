@@ -1,0 +1,112 @@
+[
+ {
+  "id": "R_GAP_RECLAIM_BROADENING",
+  "label": "Leader Gap-Down Reclaim as Breadth Broadens",
+  "about": "In a calm bull market where the share of stocks above their 50-day average has risen sharply in a week, a strong stock opens below the prior day's low and closes above both its open and that low: sellers were absorbed while the market broadens. Buy the close and sell at the first 7-day closing high (10-session hold, the desk's window for this exit).",
+  "conditions": [
+   "rs_pct >= {rs}",
+   "close > sma200",
+   "open < low[1]",
+   "close > open",
+   "close > low[1]",
+   "(breadth50 - breadth50[5]) >= {b}"
+  ],
+  "params": {
+   "rs": 0.7,
+   "b": 0.09,
+   "t": 2
+  },
+  "grid": {
+   "rs": [
+    0.6,
+    0.7,
+    0.8
+   ],
+   "b": [
+    0.09,
+    0.11
+   ],
+   "t": [
+    2,
+    3
+   ]
+  },
+  "family": "Price action / breadth thrust",
+  "universe": "stock",
+  "entry": {
+   "kind": "close"
+  },
+  "stop": {
+   "atr": 3.0
+  },
+  "target": {
+   "atr": "{t}"
+  },
+  "exit": "high7",
+  "max_hold": 10,
+  "valid_days": 1,
+  "market_conditions": [
+   "bull_calm"
+  ],
+  "aim": "all_weather",
+  "source": {
+   "title": "Swing Desk own design (quiet-week research sprint, Dec 14 2026)",
+   "url": "https://github.com/aznh0pe/swing-desk"
+  }
+ },
+ {
+  "id": "R_GAP_FULL_RECLAIM_BROADENING",
+  "label": "Leader Gap-Down Full Reclaim as Breadth Broadens",
+  "about": "The stricter form of the gap-down reclaim in a broadening calm bull market: the strong stock opens below the prior day's low and closes above its open AND above the prior day's close, so the whole gap was bought back the same day. Buy the close and sell at the first 7-day closing high (10-session hold).",
+  "conditions": [
+   "rs_pct >= {rs}",
+   "close > sma200",
+   "open < low[1]",
+   "close > open",
+   "close > close[1]",
+   "(breadth50 - breadth50[5]) >= {b}"
+  ],
+  "params": {
+   "rs": 0.7,
+   "b": 0.09,
+   "t": 2
+  },
+  "grid": {
+   "rs": [
+    0.6,
+    0.7,
+    0.8
+   ],
+   "b": [
+    0.09,
+    0.11
+   ],
+   "t": [
+    2,
+    3
+   ]
+  },
+  "family": "Price action / breadth thrust",
+  "universe": "stock",
+  "entry": {
+   "kind": "close"
+  },
+  "stop": {
+   "atr": 3.0
+  },
+  "target": {
+   "atr": "{t}"
+  },
+  "exit": "high7",
+  "max_hold": 10,
+  "valid_days": 1,
+  "market_conditions": [
+   "bull_calm"
+  ],
+  "aim": "all_weather",
+  "source": {
+   "title": "Swing Desk own design (quiet-week research sprint, Dec 14 2026)",
+   "url": "https://github.com/aznh0pe/swing-desk"
+  }
+ }
+]
