@@ -115,14 +115,25 @@ def is_early_close(day) -> bool:
 # when one passes, schedule the one after and add its date. The post-close scan says so 45 days ahead if one is
 # missing (next_unscheduled_half_day), so this never depends on anyone remembering.
 HALF_DAY_SCANS = {"2026-12-24", "2027-11-26"}
+# Dec 14, 2026 (owner): a half day also gets its late check, 13 minutes before the 10:00 AM PT close, like every full
+# day's 12:47 PM one (it sends what qualified after the 9:20 AM scan, and everything if that scan did not run). A dated
+# one-off too (ids in ops/schedule.json, late_halfday_<date>); a half day counts as scheduled only with both.
+HALF_DAY_LATE_CHECKS = {"2026-12-24", "2027-11-26"}
+FIRST_SCAN = {"full": "12:25 PM", "half": "9:20 AM"}
+
+
+def first_scan_label(day) -> str:
+    """The time of the day's pre-close scan as the late check's email names it."""
+    return FIRST_SCAN["half" if is_early_close(day) else "full"]
 
 
 def next_unscheduled_half_day(day=None, within: int = 45):
-    """The first half day in the next `within` days with no early pre-close scan scheduled, or None."""
+    """The first half day in the next `within` days without both of its dated runs (the early pre-close scan and
+    its late check) scheduled, or None."""
     day = _d(day or now_pt().date())
     for d in sorted(EARLY_CLOSES):
         dd = dt.date.fromisoformat(d)
-        if day <= dd <= day + dt.timedelta(days=within) and d not in HALF_DAY_SCANS:
+        if day <= dd <= day + dt.timedelta(days=within) and not (d in HALF_DAY_SCANS and d in HALF_DAY_LATE_CHECKS):
             return dd
     return None
 

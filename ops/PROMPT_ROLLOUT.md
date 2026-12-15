@@ -162,3 +162,15 @@ on a trading day it runs ops/generated/learning.md from the repo when learning/r
 finish before 3:40 PM), on a Sunday it runs ops/generated/weekend.md when no refresh saved since 4:05 PM. A made-up
 refresh sends its phone alert and fills the dashboard; it is not emailed (the snapshot task has no email). Still open: a
 half day's early pre-close scan (no existing task runs between 9:20 and 10:00 AM).
+
+## Dec 14, 2026 (late evening): the Sunday refresh retries itself (emailed); half days get their late check
+Owner: a made-up Sunday refresh must be emailed, and a half day's scans are a given, scheduled in advance and tracked.
+- A scheduled run cannot start another task (tested Dec 14: fire_trigger is found but denied to runs), and only a task's
+  own runs carry its email. So the refresh task (trig_01XGcnEVgDkEYRGBoFe9xijx) now starts twice on Sunday, 4:17 PM and
+  5:17 PM PT (cron `17 16,17 * * 0`); weekend.md step 0 ends the second start when the first saved. The snapshot run's
+  step 8 covers the daily review only.
+- Half days: besides the 9:20 AM scan, a dated late check at 9:47 AM PT (ops/halfday_late_task.md, a short task text that
+  reads ops/generated/preclose_late_halfday.md from main at run time, so a task made a year ahead never runs on old
+  instructions). Made for Dec 24, 2026 and Nov 26, 2027. Tracking: engine/calendar.py HALF_DAY_SCANS and
+  HALF_DAY_LATE_CHECKS; the post-close scan warns 45 days ahead of a half day that lacks either; when one passes, delete
+  its two one-offs, schedule the next half day's two and add its date to both sets and to ops/schedule.json.

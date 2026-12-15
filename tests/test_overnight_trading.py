@@ -45,8 +45,8 @@ def test_sunday_refresh_and_its_backup_start_before_the_night_session_opens():
     import re
     sched = json.loads((ROOT / "ops" / "schedule.json").read_text())
     for key in ("tasks",):          # the 5:07 PM backup check was removed on Dec 14, 2026 (Friday's setups stand)
-        m = re.fullmatch(r"Sunday (\d+):(\d+) PM", sched[key]["weekend"]["when"])
-        assert m and (int(m.group(1)) % 12 + 12, int(m.group(2))) < (18, 0), sched[key]["weekend"]
+        times = re.findall(r"(\d+):(\d+) PM", sched[key]["weekend"]["when"])     # both starts: 4:17 PM and 5:17 PM
+        assert len(times) == 2 and all((int(h) % 12 + 12, int(m)) < (18, 0) for h, m in times), sched[key]["weekend"]
 
 
 # ----------------------------------------------------------------------------- engine: bars that have not finished

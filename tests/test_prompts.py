@@ -133,7 +133,9 @@ def test_a_missed_run_is_made_up_by_the_next_task_and_only_the_premarket_check_k
     lr, wk = fresh["learning"], fresh["weekend"]
     assert lr.index("0. First make up a missed post-close scan") < lr.index("1. Setup")
     assert "/tmp/sd-prompt/ops/generated/postclose.md" in lr and 'mode "postclose"' in lr.split("1. Setup")[0]
-    assert wk.index("0. First make up a missed weekly recalibration") < wk.index("1. Setup")
+    assert wk.index("0. Already done? This task starts twice every Sunday") < wk.index("0b. First make up a missed weekly recalibration") < wk.index("1. Setup")
+    assert "No action needed: this Sunday's weekend refresh already ran at" in wk
+    assert json.loads((ROOT / "ops" / "schedule.json").read_text())["tasks"]["weekend"]["when"] == "Sunday 4:17 PM and 5:17 PM (second start: only if the first did not save)"
     assert "/tmp/sd-prompt/ops/generated/weekly.md" in wk and 'id ending in "-weekly"' in wk
     for name in ("weekly", "checks", "postclose", "premarket", "preclose"):
         assert "First make up a missed" not in fresh[name], name
@@ -141,11 +143,11 @@ def test_a_missed_run_is_made_up_by_the_next_task_and_only_the_premarket_check_k
         assert (ROOT / "ops" / "generated" / f).exists()
 
 
-def test_the_evening_snapshot_run_makes_up_a_missed_review_or_sunday_refresh():
+def test_the_evening_snapshot_run_makes_up_a_missed_review():
     """Dec 14, 2026: with their backup checks gone, the 5:37 PM snapshot run (an existing task) runs a daily review that has
     no finished mark and a Sunday refresh that did not save, from the repo's own instruction files, after its snapshot."""
     t = (ROOT / "ops" / "snapshot_prompt.md").read_text()
     assert t.index("7. Alert.") < t.index("8. Make up a missed run (evening run only") < t.index("Final message, one line:")
     assert 'doc_id "review_log"' in t and "/tmp/sd-prompt/ops/generated/learning.md" in t
-    assert "/tmp/sd-prompt/ops/generated/weekend.md" in t and "cal.is_trading_day(d)" in t
+    assert "weekend.md" not in t and "cal.is_trading_day(d)" in t        # the refresh retries itself (it must be emailed)
     assert "The snapshot above is finished and stays as it is" in t and "{FILE}" not in t and "{WHAT}" not in t

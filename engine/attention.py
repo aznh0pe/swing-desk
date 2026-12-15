@@ -46,20 +46,23 @@ from . import portfolio as PF
 # backup check ever had to run anything, and the one outage (Dec 11) stopped the backups with the runs. A missed run
 # is now made up by the next task that already exists: "backup" is the time that task starts and "cover" names it.
 #   pre-market check     its own backup check at 5:47 AM (nothing else runs before the open)
-#   pre-close scan       the 12:47 PM late check: it sends every setup and position alert no earlier run sent today
+#   pre-close scan       the 12:47 PM late check (9:47 AM on a half day, a dated one-off): it sends every setup and
+#                        position alert no earlier run sent today
 #   post-close scan      the daily review (3:12 PM) runs the scan first when it is missing
 #   daily review         the 5:37 PM snapshot run runs it when it has no finished mark (ops/snapshot_prompt.md step 8);
 #                        if that fails too, the next daily review covers it (engine.docs)
 #   weekly recalibration Sunday's 4:17 PM refresh runs it first when it is missing
-#   Sunday refresh       the 5:37 PM snapshot run runs it when it is missing (ops/snapshot_prompt.md step 8)
+#   Sunday refresh       the task starts a second time at 5:17 PM and runs only if the first start did not save (its own
+#                        runs email the digest; a run cannot start another task)
 RUNS = [
     {"key": "premarket", "label": "Pre-market check", "at": "05:17", "from": "05:05", "backup": "05:47", "dur": 20, "modes": ["premarket"]},
     {"key": "preclose", "label": "Pre-close exit scan", "at": "12:25", "from": "12:20", "backup": "12:47", "dur": 13,
      "cover": "the 12:47 PM late check", "late_covers": "12:40",
-     "modes": ["preclose", "postclose"], "half": {"at": "09:20", "from": "09:15", "no_backup": True}},
+     "modes": ["preclose", "postclose"], "half": {"at": "09:20", "from": "09:15", "backup": "09:47", "cover": "the 9:47 AM late check", "late_covers": "09:40"}},
     # Dec 4, 2026: buy-near-the-close setups that qualify after the 12:25 PM scan; nothing after it (the close comes first)
     {"key": "preclose_late", "label": "Late pre-close check", "at": "12:47", "from": "12:40", "backup": "12:47", "dur": 13,
-     "modes": ["preclose"], "late": True, "full_days_only": True, "no_backup": True, "since": "2026-12-07"},
+     "modes": ["preclose"], "late": True, "no_backup": True, "since": "2026-12-07",
+     "half": {"at": "09:47", "from": "09:40", "backup": "09:47"}},    # a dated one-off on half days (calendar.HALF_DAY_LATE_CHECKS)
     {"key": "postclose", "label": "Post-close setup scan", "at": "14:05", "from": "13:55", "backup": "15:12", "dur": 45,
      "cover": "the daily review (3:12 PM)", "modes": ["postclose"], "half": {"from": "10:55"}},
     {"key": "learning", "label": "Daily learning review", "at": "15:12", "backup": "17:37", "dur": 60, "journal": True,
@@ -68,7 +71,7 @@ RUNS = [
 WEEKLY = {"key": "weekly", "label": "Weekly recalibration", "at": "10:14", "backup": "16:17", "dur": 105,
           "cover": "Sunday's 4:17 PM refresh"}
 WEEKEND = {"key": "weekend", "label": "Weekend refresh of next week's setups", "at": "16:17", "from": "16:05",
-           "backup": "17:37", "dur": 45, "cover": "the 5:37 PM snapshot run"}
+           "backup": "17:17", "dur": 45, "cover": "its second start at 5:17 PM"}
 MORNING_BEFORE = "12:00"      # a digest made before noon (PT) is the morning one
 ASK_SESSIONS = 3              # an order never marked placed is asked about this many sessions (scan.UNMARKED_ASK_SESSIONS)
 EXIT_SESSIONS = 3             # exits waiting for the owner: created within this many sessions
@@ -187,9 +190,8 @@ def run_states(scans: list, journal: list, day: dt.date, now: dt.datetime) -> li
             at = h.get("at", p["at"]) if half else p["at"]
             frm = (h.get("from") if half else None) or p.get("from") or p["at"]
             backup = h.get("backup", p["backup"]) if half else p["backup"]
-            if half and h.get("no_backup"):           # a half day has no late check: nothing makes its early scan up
-                p = {**{k: v for k, v in p.items() if k not in ("cover", "late_covers")}, "no_backup": True}
-                backup = at
+            if half:                                  # a half day's own late check (9:47 AM) covers its 9:20 AM scan
+                p = {**p, **{k: h[k] for k in ("cover", "late_covers") if k in h}}
             hit = failed = covered = None
             if p.get("journal"):
                 js = [j for j in journal if j.get("date") == day.isoformat() and _journal_kind(j) == "daily"]

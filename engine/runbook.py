@@ -25,8 +25,9 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
 - **Scheduled tasks** (this project only; their ids are in ops/schedule.json): pre-market check 5:17 AM (its backup
   check 5:47, the only backup check since Dec 14, 2026), pre-close scan 12:25 PM and late check 12:47 PM, post-close
   scan 2:05 PM, daily learning review 3:12 PM, weekly recalibration Saturday 10:14 AM, weekend refresh Sunday 4:17 PM,
-  Scan now (dashboard button), promotion and wider-list checks (on demand), and one early pre-close
-  scan per half day (listed in engine/calendar.py HALF_DAY_SCANS; the post-close scan warns 45 days ahead).
+  Scan now (dashboard button), promotion and wider-list checks (on demand), and two dated runs per
+  half day: the 9:20 AM early pre-close scan and its 9:47 AM late check (engine/calendar.py HALF_DAY_SCANS and
+  HALF_DAY_LATE_CHECKS; the post-close scan warns 45 days ahead of a half day that lacks either).
 - **Project docs**: this one, the Learning Journal and the Strategy Playbook, plus a digest per year of the first
   two. The engine writes the Journal and this doc from the database (engine/docs.py); the weekly recalibration
   rewrites the Playbook.
@@ -43,7 +44,7 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
    email and its headline, shows as a red banner on the dashboard and, for runs without an email, goes out as a
    phone alert. A missed run is made up by the next task: the late check sends what a missed pre-close scan would
    have, the daily review runs a missed post-close scan first, Sunday's refresh runs a missed recalibration first, the
-   5:37 PM snapshot run runs a missed daily review or a missed Sunday refresh; the pre-market check has a backup check (nothing else runs before the open).
+   5:37 PM snapshot run runs a missed daily review, the Sunday refresh starts a second time at 5:17 PM; the pre-market check has a backup check (nothing else runs before the open).
 5. A daily review is done only when it reached its last step: that step marks the day in learning/review_log. The
    next day's review covers a review with no mark (it works on the whole record) and reports it once. Every scan and review also records whether the engine copy it loaded
    matches the published one (its "engine" field: matches_published).

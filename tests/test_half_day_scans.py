@@ -42,3 +42,27 @@ def test_the_post_close_scan_says_it_once_a_day():
     i = src.index("hd = cal.next_unscheduled_half_day(now.date())")
     assert 'if mode == "postclose":' in src[i - 160:i]
     assert "Tell Claude in the Swing Desk chat so it gets scheduled." in src[i:i + 500]
+
+
+def test_a_half_day_needs_both_dated_runs_and_the_late_check_names_the_920_scan(tmp_path):
+    """Dec 14, 2026 (owner): a half day gets its late check too (9:47 AM PT), scheduled in advance and tracked like the
+    early scan; the post-close scan warns 45 days ahead when either is missing."""
+    import json
+    assert cal.HALF_DAY_LATE_CHECKS == cal.HALF_DAY_SCANS
+    sched = json.loads((ROOT / "ops" / "schedule.json").read_text())["tasks"]
+    for d in sorted(cal.HALF_DAY_LATE_CHECKS):
+        assert sched[f"halfday_{d}"]["id"].startswith("trig_") and sched[f"late_halfday_{d}"]["id"].startswith("trig_"), d
+    keep = set(cal.HALF_DAY_LATE_CHECKS)
+    try:
+        cal.HALF_DAY_LATE_CHECKS.discard("2026-12-24")
+        assert cal.next_unscheduled_half_day(dt.date(2026, 11, 30)) == dt.date(2026, 12, 24)
+    finally:
+        cal.HALF_DAY_LATE_CHECKS.update(keep)
+    assert cal.first_scan_label("2026-12-24") == "9:20 AM" and cal.first_scan_label("2026-12-15") == "12:25 PM"
+    from engine import scan as S
+    assert S.headline({"late_check": True, "session_day": "2026-12-24", "counts": {}}) == "Late check: nothing new since the 9:20 AM scan"
+    assert S.headline({"late_check": True, "session_day": "2026-12-15", "counts": {}}) == "Late check: nothing new since the 12:25 PM scan"
+    gen = (ROOT / "ops" / "generated" / "preclose_late_halfday.md").read_text()
+    assert "--late" in gen and "9:40 AM" in gen and "at 9:53 AM PT stop checking" in gen and "12:" not in gen and "1:00 PM" not in gen
+    task = (ROOT / "ops" / "halfday_late_task.md").read_text()
+    assert "/tmp/sd-prompt/ops/generated/preclose_late_halfday.md" in task and "emailed to me" in task

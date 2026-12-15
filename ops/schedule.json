@@ -39,7 +39,7 @@
   },
   "weekend": {
    "id": "trig_01XGcnEVgDkEYRGBoFe9xijx",
-   "when": "Sunday 4:17 PM",
+   "when": "Sunday 4:17 PM and 5:17 PM (second start: only if the first did not save)",
    "prompt": "ops/generated/weekend.md",
    "notify": "email + push"
   },
@@ -66,6 +66,18 @@
    "when": "daily 3:37 AM and 5:37 PM",
    "prompt": "ops/snapshot_prompt.md",
    "notify": "push only when something failed"
+  },
+  "late_halfday_2026-12-24": {
+   "id": "trig_018upg4aGqbjMKEq1pYJBeea",
+   "when": "Thu Dec 24 2026 9:47 AM",
+   "prompt": "ops/halfday_late_task.md (reads ops/generated/preclose_late_halfday.md at run time)",
+   "notify": "email + push"
+  },
+  "late_halfday_2027-11-26": {
+   "id": "trig_01PBdZYqH191TBWn76aJkuah",
+   "when": "Fri Nov 26 2027 9:47 AM",
+   "prompt": "ops/halfday_late_task.md (reads ops/generated/preclose_late_halfday.md at run time)",
+   "notify": "email + push"
   }
  },
  "backups": {

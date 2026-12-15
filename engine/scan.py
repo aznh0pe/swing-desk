@@ -781,7 +781,8 @@ def headline(scan_doc: dict) -> str:
         bits = [x for x in (f"{n_ap} new A+ setup{'s' if n_ap != 1 else ''} to buy near the close" if n_ap else None,
                             f"{n_top} new weekly top-up{'s' if n_top != 1 else ''}" if n_top else None,
                             f"{n_sig} new position alert{'s' if n_sig != 1 else ''}" if n_sig else None) if x]
-        return "Late check: " + (", ".join(bits) if bits else "nothing new since the 12:25 PM scan")
+        first = cal.first_scan_label(str(scan_doc.get("session_day") or scan_doc.get("started_at") or "")[:10] or cal.now_pt().date())
+        return "Late check: " + (", ".join(bits) if bits else f"nothing new since the {first} scan")
     bits = []
     n_top = int(c.get("topups") or 0)
     n_ap = max(0, int(c.get("aplus") or 0) - n_top)
@@ -928,12 +929,12 @@ def run(mode: str, data_dir: str, state_dir: str | None, out_dir: str, params_pa
     dup_note = D.duplicates_note(D.universe_items(data_dir)[1])  # handled on read (Nov 25: IBIT twice); said once
     if dup_note:
         notes.append(dup_note)
-    if mode == "postclose":  # once a day: a half day ahead that has no early pre-close scan scheduled
+    if mode == "postclose":  # once a day: a half day ahead without both of its dated runs scheduled
         hd = cal.next_unscheduled_half_day(now.date())
         if hd:
             notes.append(f"Half day ahead with no early scan: the market closes at 10:00 AM PT on "
-                         f"{hd.strftime('%a %b')} {hd.day}, {hd.year}, and no 9:20 AM PT pre-close scan is scheduled for "
-                         "that day yet. Tell Claude in the Swing Desk chat so it gets scheduled.")
+                         f"{hd.strftime('%a %b')} {hd.day}, {hd.year}, and its 9:20 AM PT pre-close scan and 9:47 AM PT late check are not "
+                         "both scheduled for that day yet. Tell Claude in the Swing Desk chat so it gets scheduled.")
     # trim to what indicators need
     w = {k: v.iloc[-400:] for k, v in w.items()}
     ind = I.compute(w, universe)
@@ -1890,7 +1891,7 @@ def late_digest(scan, entries, positions, week_aplus, P, now, full_extra: int | 
         wk = next((i for i, x in enumerate(lines) if x.startswith("This week so far")), len(lines))
         lines[wk:wk] = [f"{sent} setup{'s' if sent != 1 else ''} from the 12:25 PM email still qualif"
                         f"{'y' if sent != 1 else 'ies'}: place {'them' if sent != 1 else 'it'} as that email says.", ""]
-    return "\n".join(lines)
+    return "\n".join(lines).replace("12:25 PM", cal.first_scan_label(now.date()))   # 9:20 AM on a half day
 
 
 def position_size(entry, shares, capital) -> dict:
@@ -2076,7 +2077,7 @@ def news_plan(scan_doc: dict, entries: list[dict], n: int = 10) -> dict:
         entries = [e for e in entries if not e.get("sent_earlier")]
         feat = {e["ticker"] for e in entries if not e.get("also_qualified")}
         for tk in news_order(entries, n):
-            add(tk, "setup", "new since the 12:25 PM scan" + ("" if tk in feat else ", next in line"))
+            add(tk, "setup", f"new since the {cal.first_scan_label(day)} scan" + ("" if tk in feat else ", next in line"))
         return {"session_day": str(day), "items": items, "etfs": etfs, "how": (NEWS_HOW), "late_check": True}
     pos = list(scan_doc.get("positions") or [])
     for p in sorted(pos, key=lambda p: -abs(_pm_gap(p) or 0)):

@@ -116,9 +116,7 @@ def test_runs_are_judged_like_the_dashboard_and_a_missed_run_is_a_problem(tmp_pa
     sat = dt.datetime(2026, 12, 5, 18, 13, tzinfo=cal.PT)
     assert [(r["key"], r["state"]) for r in A.run_states([], [], sat.date(), sat)] == [("weekly", "pending")]
     sun = sat + dt.timedelta(days=1)
-    # 6:13 PM: the recalibration's cover (the 4:17 PM refresh) has had its time; the refresh's own cover, the 5:37 PM
-    # snapshot run, is still at work
-    assert [(r["key"], r["state"]) for r in A.run_states([], [], sun.date(), sun)] == [("weekly", "missed"), ("weekend", "pending")]
+    assert [(r["key"], r["state"]) for r in A.run_states([], [], sun.date(), sun)] == [("weekly", "missed"), ("weekend", "missed")]
     wk = [{"id": "2026-12-05-weekly", "date": "2026-12-05", "started_at": "2026-12-05T10:15:00-08:00"}]
     sc = [{"id": "s", "mode": "postclose", "status": "ok", "started_at": "2026-12-06T16:18:00-08:00"}]
     assert [(r["key"], r["state"], r["text"]) for r in A.run_states(sc, wk, sun.date(), sun)] == [
@@ -353,17 +351,23 @@ def test_a_missed_run_is_made_up_by_the_next_task_not_by_a_backup_check():
     assert states([], [], at(18, 40))["learning"]["text"] == "it did not run, and the 5:37 PM snapshot run did not make it up"
     assert states([], [], at(15, 40))["postclose"]["state"] == "pending"      # the review is running it first
     assert states([], [], at(15, 40))["learning"]["text"] == "not in yet; the 5:37 PM snapshot run makes it up"
-    # a half day has no late check: nothing makes its 9:20 AM scan up
+    # a half day has its own late check at 9:47 AM (a dated one-off): it covers the 9:20 AM scan the same way
     eve = dt.datetime(2026, 12, 24, 9, 40, tzinfo=cal.PT)
     half = {r["key"]: r for r in A.run_states([], [], eve.date(), eve)}
-    assert half["preclose"]["state"] == "missed" and half["preclose"]["text"] == "it did not run" and "preclose_late" not in half
+    assert half["preclose"]["text"] == "not in yet; the 9:47 AM late check makes it up" and half["preclose_late"]["state"] == "due"
+    lt = [{"id": "h", "mode": "preclose", "late_check": True, "status": "ok", "started_at": "2026-12-24T09:48:00-08:00"}]
+    half = {r["key"]: r for r in A.run_states(lt, [], eve.date(), eve.replace(hour=18, minute=13))}
+    assert half["preclose"]["state"] == "covered" and half["preclose"]["text"] == "did not run; the late check at 9:48 AM sent its alerts"
+    assert half["preclose_late"]["text"] == "ran 9:48 AM"
+    half = {r["key"]: r for r in A.run_states([], [], eve.date(), eve.replace(hour=18, minute=13))}
+    assert half["preclose"]["text"] == "it did not run, and the 9:47 AM late check did not make it up"
     # the weekend
     sat = dt.datetime(2026, 12, 19, 18, 13, tzinfo=cal.PT)
     assert A.run_states([], [], sat.date(), sat)[0]["text"] == "not in yet; Sunday's 4:17 PM refresh makes it up"
     sun = dt.datetime(2026, 12, 20, 17, 30, tzinfo=cal.PT)
     wk, we = A.run_states([], [], sun.date(), sun)
     assert (wk["state"], wk["text"]) == ("pending", "not in yet; Sunday's 4:17 PM refresh makes it up")
-    assert (we["state"], we["text"]) == ("pending", "not in yet; the 5:37 PM snapshot run makes it up")
+    assert (we["state"], we["text"]) == ("pending", "not in yet; its second start at 5:17 PM makes it up")
     late_sun = sun.replace(hour=18, minute=13)
     assert A.run_states([], [], sun.date(), late_sun)[0]["text"] == "it did not run, and Sunday's 4:17 PM refresh did not make it up"
-    assert A.run_states([], [], sun.date(), sun.replace(hour=18, minute=30))[1]["text"] == "it did not run, and the 5:37 PM snapshot run did not make it up"
+    assert A.run_states([], [], sun.date(), sun.replace(hour=18, minute=30))[1]["text"] == "it did not run, and its second start at 5:17 PM did not make it up"

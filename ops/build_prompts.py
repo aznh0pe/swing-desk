@@ -203,6 +203,18 @@ WEEKEND_COVER = (
     .replace("{LATE_NOTE}", "Saturday's weekly recalibration had not run; the Sunday refresh ran it first.")
     .replace("{MADE_UP}", "Saturday's weekly recalibration had not run, so I ran it").replace("{SHORT}", "the weekly recalibration"))
 
+# Dec 14, 2026 (owner: a made-up Sunday refresh must be emailed like any other). A scheduled run cannot start another
+# task (tested: "Run Routine Now" is denied to runs), and only a task's own runs carry its email. So the refresh task
+# itself starts twice, 4:17 PM and 5:17 PM PT: the second start ends at once when the first saved, and otherwise runs
+# the refresh and emails the digest as usual.
+WEEKEND_GUARD = (
+    '0. Already done? This task starts twice every Sunday, at 4:17 PM and 5:17 PM PT: the second start is its own second '
+    'chance. Load ArtifactData with ToolSearch if needed, then ArtifactData action "query" on url {ARTIFACT}, collection '
+    '"scans", query {"order_by": {"field": "started_at", "direction": "desc"}, "limit": 4}, out_dir "/tmp/g0" (the documents '
+    'are large, so keep them on disk). If one of them has mode "postclose", a started_at today (Pacific) at or after 4:05 PM '
+    'and status "ok" or "ok_with_warnings", the refresh is done: end with exactly one line, "No action needed: this Sunday\'s '
+    'weekend refresh already ran at <its start time, e.g. 4:19 PM PT>.", and nothing else. Otherwise carry on with step 0b.\n')
+
 MODES = {
     "premarket": {
         "MODE": "premarket", "MODE_LABEL": "pre-market check (before the 6:30 AM PT open)",
@@ -221,6 +233,16 @@ MODES = {
                       "new since the 12:25 PM scan), but the email must reach me before the close: at 12:53 PM PT stop checking, give "
                       "every ticker not checked yet TICKER=unverified:no time left before the close, and carry on. " + NEWS_ENTRIES),
         "PROGRESS_BLOCK": "", "SCAN_ARGS": " --late", "START_GUARD": LATE_GUARD},
+    # the half day's late check (Dec 14, 2026): a dated one-off at 9:47 AM PT, like the 12:47 PM one on full days
+    "preclose_late_halfday": {
+        "MODE": "preclose", "MODE_LABEL": ("late pre-close check for today's half day (13 minutes before the 10:00 AM PT early close: only "
+                                           "the buy-near-the-close setups and position alerts that are new since the 9:20 AM pre-close scan)"),
+        "FRESHNESS_RULE": "intraday_asof should be within the last 15 minutes. If it is older, re-clone the data branch once, without waiting, and continue with what you have.",
+        "NEWS_STEP": ("If $W/out/scan.json lists entries, run the news check on what $W/out/news_plan.json lists (only the setups that are "
+                      "new since the 9:20 AM scan), but the email must reach me before the close: at 9:53 AM PT stop checking, give "
+                      "every ticker not checked yet TICKER=unverified:no time left before the close, and carry on. " + NEWS_ENTRIES),
+        "PROGRESS_BLOCK": "", "SCAN_ARGS": " --late",
+        "START_GUARD": LATE_GUARD.replace("12:40 PM", "9:40 AM").replace("1:00 PM PT close", "10:00 AM PT early close")},
     # one-off runs on half days (close 10:00 AM PT), when the regular 12:25 PM run would come after the close
     "preclose_halfday": {
         "MODE": "preclose", "MODE_LABEL": "pre-close exit scan for today's half day (40 minutes before the 10:00 AM PT early close)",
@@ -239,7 +261,7 @@ MODES = {
                                   "which step 0 makes up first if it was missed, so the setups are scored by this week's strategies, "
                                   "and late enough that the news check covers the whole weekend)"),
         "FRESHNESS_RULE": "Use the newest data; there is nothing to wait for on a weekend.",
-        "NEWS_STEP": NEWS_ENTRIES, "PROGRESS_BLOCK": "", "SCAN_ARGS": "", "START_GUARD": WEEKEND_COVER},
+        "NEWS_STEP": NEWS_ENTRIES, "PROGRESS_BLOCK": "", "SCAN_ARGS": "", "START_GUARD": WEEKEND_GUARD + WEEKEND_COVER.replace("0. First make up", "0b. First make up", 1)},
     "manual": {
         "MODE": "auto", "MODE_LABEL": "on-demand scan (I pressed Scan now on the dashboard)",
         "FRESHNESS_RULE": "Use the newest data. During market hours, if intraday_asof is more than 45 minutes old, re-clone the data branch once after 5 minutes.",
