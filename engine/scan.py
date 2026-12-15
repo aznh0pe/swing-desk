@@ -1539,9 +1539,13 @@ _CAUTION = re.compile(r"(?<!\*\*)\b(caution)\b(?!\*\*)", re.IGNORECASE)
 _NEWS_FROM = re.compile(r"\s*\(from the ([^()]*) news check\)\s*$")
 
 
-def news_lines(x: dict) -> list[str]:
+def news_lines(x: dict, exit_due: str | None = None) -> list[str]:
     """News on an open position, laid out to be read at a glance: the verdict, what it means for the trade (the
-    main point, in bold), then what the check found and when."""
+    main point, in bold), then what the check found and when.
+
+    Dec 15, 2026: a held stock's exit rule said SELL AT CLOSE while its news line said "keep holding": the owner could not
+    tell which applied. When the position has an exit due (exit_due: its status label), the HOLD news call says only
+    that the news doesn't break the trade and points to the exit, never "keep holding"."""
     reason = str(x.get("reason") or "notable news").strip()
     m = _NEWS_FROM.search(reason)
     when = m.group(1).replace(" am", " AM").replace(" pm", " PM") + " news check" if m else "news check"
@@ -1556,6 +1560,9 @@ def news_lines(x: dict) -> list[str]:
     if x.get("verdict") == "sell":
         head = (f"- {x['ticker']} · 🔴 **DESK CALL: SELL** · **Big negative news breaks the trade.** "
                 "See its exit instruction below: cancel the bracket and sell as it says.")
+    elif exit_due:
+        head = (f"- {x['ticker']} · ✅ **News: nothing breaks the trade.** **Its exit rule still applies: "
+                f"{exit_due}** (see its instruction above). The news is no reason to keep holding it.")
     else:
         head = (f"- {x['ticker']} · ✅ **DESK CALL: HOLD** · **The news doesn't break the trade: keep holding.** "
                 "The stop, target and time stop still apply; the desk says SELL here if a later check finds otherwise.")
@@ -1758,8 +1765,10 @@ def make_digest(scan, entries, positions, near, pm_checks, week_aplus, P, now, f
     pn = scan.get("position_news") or []
     if pn:
         lines += ["", "=== NEWS ON OPEN POSITIONS ==="]
+        due = {str(p_.get("ticker", "")).upper(): (p_.get("status") or {}).get("label") for p_ in positions or []
+               if (p_.get("status") or {}).get("tone") == "sell" and (p_.get("status") or {}).get("code") != "NEWS_SELL"}
         for x in pn:
-            lines += news_lines(x)
+            lines += news_lines(x, due.get(str(x.get("ticker", "")).upper()))
     if positions:
         lines += ["", f"=== OPEN POSITIONS ({len(positions)}): STATUS AND WHAT TO DO ==="]
         for p in positions:

@@ -584,10 +584,14 @@ const NV_TEXT = {
   hold: { main: "Desk call: HOLD. The news doesn't break the trade.", act: "Keep holding: the stop, target and time stop still apply. The desk says SELL here if a later check finds otherwise." },
   sell: { main: "Desk call: SELL. Big negative news breaks the trade.", act: "Cancel the bracket (stop and target), then sell as the instruction above says, and record the sale." },
 };
-function newsBlock(n, inList) {
-  const v = n.verdict === "sell" ? "sell" : "hold", tx = NV_TEXT[v], cls = v === "sell" ? "avoid" : "caution";
+// Dec 15, 2026: a position whose exit rule says sell today shows its HOLD news call as "nothing breaks the trade" and
+// points to the exit, never "keep holding" (SELL AT CLOSE above, "keep holding" below, Dec 15).
+function newsBlock(n, inList, st) {
+  const v = n.verdict === "sell" ? "sell" : "hold", cls = v === "sell" ? "avoid" : "caution";
+  const exitDue = v === "hold" && st && st.tone === "sell" && st.code !== "NEWS_SELL";
+  const tx = exitDue ? { main: "News: nothing breaks the trade. Its exit rule still applies.", act: `${st.label}: sell as the status says, and record the sale. The news is no reason to keep holding it.` } : NV_TEXT[v];
   return `<div class="nv nv-${cls}" role="note" data-pos-news="${v}">
-    <div class="nv-top"><span class="nv-badge">${NV_ICON[cls]}${v === "sell" ? "Desk call: Sell" : "Desk call: Hold"}</span><span class="nv-src">News check · ${dtShort(n.at)}</span></div>
+    <div class="nv-top"><span class="nv-badge">${NV_ICON[cls]}${v === "sell" ? "Desk call: Sell" : exitDue ? "News: no problem" : "Desk call: Hold"}</span><span class="nv-src">News check · ${dtShort(n.at)}</span></div>
     <div class="nv-main">${v === "sell" ? NV_ICON.stop : NV_ICON.ok}<span>${esc(tx.main)}</span></div>
     <div class="nv-why"><b>What it found</b>${esc(n.reason)}.</div>
     ${inList ? "" : `<div class="nv-do">${esc(tx.act)}</div>`}
@@ -1281,7 +1285,7 @@ function posActionCard({ t, m, st, news }) {
     : st.code === "HOLD" ? `<button class="btn small" type="button" data-act="gopos" data-tid="${esc(t.id)}">Open the position</button>`
     : `<button class="btn primary small" type="button" data-act="gopos" data-tid="${esc(t.id)}">Record the sale</button>`;
   return `<div class="act ${lvl}" data-pos-action="${esc(t.id)}"><div class="tk">${esc(t.ticker)}</div><div><div class="what">${esc(st.label)}${news?.verdict === "sell" && st.code !== "NEWS_SELL" ? " · DESK CALL: SELL" : ""}</div>
-    ${news ? newsBlock(news, true) : ""}
+    ${news ? newsBlock(news, true, st) : ""}
     ${st.detail ? `<div class="why">${hiCaution(st.detail)}</div>` : ""}${st.note ? `<div class="why"><b>${esc(st.note)}</b></div>` : ""}
     <div class="small muted">${m.scan_at ? `${esc(modeLabel(m.scan_mode))} scan ${dtShort(m.scan_at)}` : "Not scanned yet"} · last ${px(m.last)} · P&L ${pnl !== null ? pnlHtml(pnl) : "–"} · day ${esc(Math.min(held, maxH))} of ${esc(maxH)}${actSize({ trade_id: t.id })}</div></div>
     <div class="btns">${btn}</div></div>`;
@@ -1351,7 +1355,7 @@ function positionCard(t, m) {
   const stBtn = st.code === "RAISE_STOP" && st.new_stop
     ? `<div class="pc-st-act"><button class="btn primary small" type="button" data-act="cardstop" data-tid="${esc(id)}" data-px="${st.new_stop.toFixed(2)}">Stop moved to ${px(st.new_stop)}</button><span class="small muted">Press after you change it in your brokerage.</span></div>` : "";
   const news = positionNews(t);
-  const newsHtml = news ? newsBlock(news, false) : "";
+  const newsHtml = news ? newsBlock(news, false, st) : "";
   const statusHtml = `<div class="pc-status st-${esc(st.tone || "hold")}" role="status"><div class="k">Status · what to do now</div><div class="lbl">${esc(st.label)}</div>${st.detail ? `<div class="det">${hiCaution(st.detail)}</div>` : ""}${st.note ? `<div class="note">${esc(st.note)}</div>` : ""}${stBtn}</div>`;
   const chip = (label, v, why) => v === null ? "" : `<button type="button" class="chip" data-act="sellfill" data-tid="${esc(id)}" data-px="${v.toFixed(2)}" data-why="${esc(why)}">${label} ${px(v)}</button>`;
   const lvl = (lbl, v, sub) => `<div><div class="k">${lbl}</div><div class="v">${v}</div><div class="s">${sub || "&nbsp;"}</div></div>`;

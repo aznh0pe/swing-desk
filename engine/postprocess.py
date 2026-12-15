@@ -305,7 +305,9 @@ def apply(out_dir: str, news: list[str], state_dir: str | None = None, issues: l
         if v and v[0] in ("avoid", "caution", "hold", "sell"):
             kind_ = "sell" if v[0] == "sell" else "hold"   # a held stock gets the desk's call, never a flag
             old = carried.get(tk)
-            same = old if old and old.get("verdict") == kind_ else {}
+            # Dec 15, 2026: a re-check with new findings is dated by this run ("What the Thu Dec 10 news check found:
+            # ... (Dec 15)" mixed two checks); the same finding keeps the date it was first found
+            same = old if old and old.get("verdict") == kind_ and str(old.get("reason") or "") == str(v[1] or "material news") else {}
             pos_news.append({"ticker": pos["ticker"], "verdict": kind_, "reason": v[1] or "material news",
                              "found_at": same.get("found_at") or scan.get("started_at"),
                              "found_session": str(same.get("found_session") or scan.get("session_day"))})

@@ -69,3 +69,15 @@ def test_hold_keeps_the_plan(base):
     doc, digest, *_ = _run(base, 4, "2026-11-06 05:18", "premarket", ["S01=hold@2026-11-06:takeover talks reported"])
     pos = next(p for p in doc["positions"] if p["ticker"] == "S01")
     assert pos["status"]["code"] != "NEWS_SELL" and "DESK CALL: HOLD" in digest
+
+
+def test_hold_news_never_says_keep_holding_when_the_exit_is_due():
+    """Dec 15, 2026: a held stock's exit rule said SELL AT CLOSE while its news line said "keep holding". With an exit due,
+    the news line says the news doesn't break the trade and points to the exit."""
+    x = {"ticker": "S01", "verdict": "hold", "reason": "Analyst consensus Moderate Buy", "found_at": "2026-12-15T12:26:00-08:00"}
+    plain = "\n".join(scan.news_lines(x))
+    assert "keep holding" in plain
+    due = "\n".join(scan.news_lines(x, "SELL AT TODAY'S CLOSE (before 1:00 PM PT): EXIT RULE MET"))
+    assert "keep holding" not in due.lower().replace("no reason to keep holding", "")
+    assert "DESK CALL: HOLD" not in due and "Its exit rule still applies: SELL AT TODAY'S CLOSE" in due
+    assert "What the Tue Dec 15, 12:26 PM news check found: Analyst consensus Moderate Buy." in due

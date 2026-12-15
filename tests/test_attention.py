@@ -319,6 +319,10 @@ def test_a_day_without_a_review_still_gets_the_23_5_update(tmp_path):
     assert d["watch_23_5"][1].startswith("Before the night session") and len(d["watch_23_5"]) == 3
     assert not any("Tell Claude" in p.get("text", "") for p in d["problems"])
     assert "**23/5 trading watch**" in d["summary_md"] and "- No daily review today" in d["summary_md"]
+    # Dec 15, 2026: on a trading day before 3:12 PM the review is still to come, not absent
+    tue = SAT_EVE.replace(year=2026, month=12, day=8, hour=12, minute=44)
+    d_ = A.collect(st, tue)
+    assert d_["watch_23_5"][0] == "Today's daily review has not run yet (due 3:12 PM); the latest reading, from the Fri Dec 4 review:"
     # on a day with a review, its own reading is used: an older one is never carried over it (a review without
     # a reading is a problem from the first night session on: tests/test_timing_study.py)
     st2 = tmp_path / "st2"

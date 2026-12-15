@@ -521,13 +521,41 @@ def watch_lines(journal: list, now: dt.datetime) -> tuple[list, bool]:
     for j in daily:
         ln = _watch_of(j)
         if ln:
-            return [f"No daily review today (it runs on trading days); the latest reading, from the {_day(j.get('date'))} "
-                    "review:"] + ln, False
+            # Dec 15, 2026: before 3:12 PM on a trading day the review is still to come, not absent
+            lead = ("Today's daily review has not run yet (due 3:12 PM)" if cal.is_trading_day(now.date())
+                    else "No daily review today (it runs on trading days)")
+            return [f"{lead}; the latest reading, from the {_day(j.get('date'))} review:"] + ln, False
     return [], False
 
 
 # ----------------------------------------------------------------------------- the digest
-def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) -> dict:
+def task_health(tasks_file) -> list:
+    """The Swing Desk's scheduled tasks as the digest run listed them (one line each:
+    id|name|enabled|last status|last fired|next run). Dec 15, 2026, the owner: "provide any updates from the other
+    tasks in this project into this chat thread that need a follow-up or have an issue". A task whose last run did not
+    succeed, or that is enabled with no next run, is a problem for the chat to fix."""
+    out = []
+    try:
+        lines = pathlib.Path(tasks_file).read_text().splitlines()
+    except Exception:
+        return out
+    for ln in lines:
+        f = [x.strip() for x in ln.split("|")]
+        if len(f) < 6 or not f[0].startswith("trig_"):
+            continue
+        tid, name, enabled, status, fired, nxt = f[:6]
+        st = status.upper().replace("ROUTINE_RUN_STATUS_", "")
+        ok, problem = True, None
+        if st not in ("SUCCEEDED", "RUNNING", "NONE", "", "-"):
+            ok, problem = False, f"its last run ({fired}) ended {st.lower()}"
+        elif enabled.lower() == "true" and nxt in ("", "-", "none"):
+            ok, problem = False, "it is turned on but has no next run"
+        out.append({"id": tid, "name": name, "enabled": enabled.lower() == "true", "status": st, "fired_at": fired,
+                    "next_run_at": nxt, "ok": ok, "problem": problem})
+    return out
+
+
+def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None, tasks_file=None) -> dict:
     now = (now or cal.now_pt()).astimezone(cal.PT)
     day = now.date()
     slot = slot or ("morning" if now.strftime("%H:%M") < MORNING_BEFORE else "evening")
@@ -550,6 +578,11 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
             opn.append({"key": _key("snapshot", day), "run": "State snapshot", "doc": None, "text": stale})
     except Exception:   # noqa: BLE001
         pass
+    tasks = task_health(tasks_file) if tasks_file else []
+    for t in tasks:
+        if not t["ok"]:
+            opn.append({"key": _key("task", t["id"], t["fired_at"]), "run": "Scheduled task", "doc": None,
+                        "text": f"\"{t['name']}\": {t['problem']}."})
     watch, reviewed = watch_lines(journal, now)
     for x in (watch if reviewed else []):   # today's reading that could not be made says so for the chat to fix
         if "Tell Claude in the Swing Desk chat" in x:
@@ -578,7 +611,7 @@ def collect(state_dir, now: dt.datetime | None = None, slot: str | None = None) 
     doc = {"id": f"attention-{day.isoformat()}-{slot}", "date": day.isoformat(), "slot": slot, "at": now.isoformat(timespec="seconds"),
            "needs_you": needs, "stops_waiting": len(stops), "coming": coming, "problems": opn, "fixed": fixed_new,
            "runs": runs, "today": today, "watch_23_5": watch,
-           "post": post, "keys": sorted({x["key"] for x in needs + opn} | ({f["key"] for f in fixed} if post else set()))}
+           "task_health": tasks, "post": post, "keys": sorted({x["key"] for x in needs + opn} | ({f["key"] for f in fixed} if post else set()))}
     # the chat posts each evening digest and stamps it posted_at. A check-in in the chat can only schedule the next one
     # (it cannot repeat by itself), so a broken chain shows here: yesterday's digest was meant to be posted and was not
     eves = sorted((r for r in receipts if str(r.get("id", "")).startswith("attention-") and r.get("slot") == "evening"
@@ -672,9 +705,10 @@ def main(argv=None):
     g.add_argument("--out", required=True)
     g.add_argument("--slot", choices=["morning", "evening"])
     g.add_argument("--now", help="ISO time (tests)")
+    g.add_argument("--tasks", help="the Swing Desk's scheduled tasks, one line each: id|name|enabled|last status|last fired|next run")
     a = ap.parse_args(argv)
     now = _pt(a.now) if a.now else None
-    doc = collect(a.state, now, a.slot)
+    doc = collect(a.state, now, a.slot, a.tasks)
     w = write(doc, a.out)
     print(doc["summary_md"])
     print(f"\nDIGEST {doc['id']}: {len(doc['needs_you'])} need the owner, {len(doc['problems'])} open problems, "
