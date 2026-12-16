@@ -551,7 +551,8 @@ def task_health(tasks_file) -> list:
         tid, name, enabled, status, fired, nxt = f[:6]
         st = status.upper().replace("ROUTINE_RUN_STATUS_", "")
         ok, problem = True, None
-        if st not in ("SUCCEEDED", "RUNNING", "NONE", "", "-"):
+        # Dec 15, 2026: the digest read its own run as "pending" while it ran; a run in progress is not a failure
+        if st not in ("SUCCEEDED", "RUNNING", "PENDING", "QUEUED", "STARTING", "IN_PROGRESS", "NONE", "", "-"):
             ok, problem = False, f"its last run ({fired}) ended {st.lower()}"
         elif enabled.lower() == "true" and nxt in ("", "-", "none"):
             ok, problem = False, "it is turned on but has no next run"

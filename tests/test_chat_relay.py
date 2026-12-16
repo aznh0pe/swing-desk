@@ -62,7 +62,8 @@ def test_the_digest_reports_scheduled_tasks_that_failed(tmp_path):
     tf.write_text("trig_1|Swing Desk: pre-close scan|true|ROUTINE_RUN_STATUS_SUCCEEDED|2026-12-08T20:25Z|2026-12-09T20:25Z\n"
                   "trig_2|Swing Desk: night watch|true|ROUTINE_RUN_STATUS_FAILED|2026-12-08T05:00Z|2026-12-09T05:00Z\n"
                   "trig_3|Swing Desk: one-off|true|none|-|-\n"
-                  "trig_4|Swing Desk: digest|true|ROUTINE_RUN_STATUS_RUNNING|2026-12-09T02:13Z|2026-12-10T02:13Z\n")
+                  "trig_4|Swing Desk: digest|true|ROUTINE_RUN_STATUS_RUNNING|2026-12-09T02:13Z|2026-12-10T02:13Z\n"
+                  "trig_5|Swing Desk: digest itself|true|ROUTINE_RUN_STATUS_PENDING|2026-12-09T02:13Z|2026-12-10T02:13Z\n")
     d = A.collect(st, NOW.replace(hour=18, minute=13), "evening", tf)
     bad = [t for t in d["task_health"] if not t["ok"]]
     assert [t["id"] for t in bad] == ["trig_2", "trig_3"]
