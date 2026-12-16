@@ -430,7 +430,10 @@ def owner_questions(account: dict, weakspots: dict, questions: dict) -> list:
     out = []
     s = (account or {}).get("summary") or {}
     ov, mo = s.get("over_limit"), ((s.get("positions") or {}).get("max") or (account or {}).get("max_open"))
-    if ov and ov.get("day"):
+    # Dec 15, 2026: the owner asked to stop asking the over-limit questions; days up to over_limit_closed_through are
+    # not asked about again (the next review moved the question to another day of the same stretch, Dec 2)
+    closed_thru = str((questions or {}).get("over_limit_closed_through") or "")
+    if ov and ov.get("day") and not (closed_thru and str(ov["day"])[:10] <= closed_thru):
         k = f"over_limit:{ov['day']}"
         if k not in answered:
             out.append({"key": k, "kind": "question",

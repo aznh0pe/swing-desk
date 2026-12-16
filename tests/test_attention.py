@@ -384,3 +384,7 @@ def test_a_closed_question_is_never_asked_again(tmp_path):
                    "over_limit:2026-10-06": {"status": "closed"}, "other": {"status": "open", "text": "Still open"}}}
     out = A.owner_questions(acct, {}, q)
     assert [x["key"] for x in out] == ["other"]
+    acct["summary"]["over_limit"]["day"] = "2026-10-07"            # another day of the same stretch
+    assert [x["key"] for x in A.owner_questions(acct, {}, q)] == ["over_limit:2026-10-07", "other"]
+    q["over_limit_closed_through"] = "2026-10-20"
+    assert [x["key"] for x in A.owner_questions(acct, {}, q)] == ["other"]
