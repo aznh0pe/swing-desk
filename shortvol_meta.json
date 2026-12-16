@@ -1,0 +1,134 @@
+{
+ "built": "2026-12-16T06:37:46Z",
+ "rows": 6740712,
+ "days_tried": 4533,
+ "days_without_data": 561,
+ "by_year": {
+  "2011": {
+   "days": 212,
+   "kinds": {
+    "FNSQ+FNYX": 197,
+    "FNSQ": 8,
+    "FNYX": 7
+   }
+  },
+  "2012": {
+   "days": 250,
+   "kinds": {
+    "FNSQ+FNYX": 250
+   }
+  },
+  "2013": {
+   "days": 252,
+   "kinds": {
+    "FNSQ+FNYX": 252
+   }
+  },
+  "2014": {
+   "days": 252,
+   "kinds": {
+    "FNSQ+FNYX": 28,
+    "FNSQ+FNYX+FNRA": 224
+   }
+  },
+  "2015": {
+   "days": 252,
+   "kinds": {
+    "FNSQ+FNYX+FNRA": 20,
+    "FNSQ+FNYX": 232
+   }
+  },
+  "2016": {
+   "days": 252,
+   "kinds": {
+    "FNSQ+FNYX": 251,
+    "FNSQ": 1
+   }
+  },
+  "2017": {
+   "days": 251,
+   "kinds": {
+    "FNSQ+FNYX": 250,
+    "FNSQ+FNYX+CNMS": 1
+   }
+  },
+  "2018": {
+   "days": 251,
+   "kinds": {
+    "FNSQ+FNYX": 146,
+    "CNMS": 105
+   }
+  },
+  "2019": {
+   "days": 252,
+   "kinds": {
+    "CNMS": 252
+   }
+  },
+  "2020": {
+   "days": 253,
+   "kinds": {
+    "CNMS": 253
+   }
+  },
+  "2021": {
+   "days": 252,
+   "kinds": {
+    "CNMS": 252
+   }
+  },
+  "2022": {
+   "days": 251,
+   "kinds": {
+    "CNMS": 251
+   }
+  },
+  "2023": {
+   "days": 250,
+   "kinds": {
+    "CNMS": 250
+   }
+  },
+  "2024": {
+   "days": 252,
+   "kinds": {
+    "CNMS": 252
+   }
+  },
+  "2025": {
+   "days": 250,
+   "kinds": {
+    "CNMS": 250
+   }
+  },
+  "2026": {
+   "days": 240,
+   "kinds": {
+    "CNMS": 240
+   }
+  }
+ },
+ "files": [
+  {
+   "file": "shortvol_2009_2013.parquet",
+   "rows": 934018
+  },
+  {
+   "file": "shortvol_2014_2017.parquet",
+   "rows": 1495246
+  },
+  {
+   "file": "shortvol_2018_2021.parquet",
+   "rows": 1744794
+  },
+  {
+   "file": "shortvol_2022_2024.parquet",
+   "rows": 1504106
+  },
+  {
+   "file": "shortvol_2025_2026.parquet",
+   "rows": 1062548
+  }
+ ],
+ "seconds": 266
+}
