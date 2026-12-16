@@ -1,0 +1,409 @@
+{
+ "built": "2026-12-16T05:47:06Z",
+ "rows": 82709,
+ "sources": {
+  "cboe_VIX": {
+   "rows": 9338,
+   "first": "01/02/1990",
+   "last": "12/15/2026"
+  },
+  "cboe_VIX9D": {
+   "rows": 4011,
+   "first": "01/04/2011",
+   "last": "12/15/2026"
+  },
+  "cboe_VIX3M": {
+   "rows": 4337,
+   "first": "09/18/2009",
+   "last": "12/15/2026"
+  },
+  "cboe_VIX6M": {
+   "rows": 4769,
+   "first": "01/02/2008",
+   "last": "12/15/2026"
+  },
+  "cboe_VIX1Y": {
+   "rows": 5014,
+   "first": "01/03/2007",
+   "last": "12/15/2026"
+  },
+  "cboe_VVIX": {
+   "rows": 5168,
+   "first": "03/06/2006",
+   "last": "12/15/2026"
+  },
+  "cboe_SKEW": {
+   "rows": 9291,
+   "first": "01/02/1990",
+   "last": "12/15/2026"
+  },
+  "cboe_VXN": {
+   "rows": 4343,
+   "first": "09/14/2009",
+   "last": "12/15/2026"
+  },
+  "cboe_RVX": {
+   "rows": 4334,
+   "first": "09/16/2009",
+   "last": "12/15/2026"
+  },
+  "cboe_OVX": {
+   "rows": 4335,
+   "first": "09/18/2009",
+   "last": "12/15/2026"
+  },
+  "cboe_GVZ": {
+   "rows": 4335,
+   "first": "09/18/2009",
+   "last": "12/15/2026"
+  },
+  "cboe_totalpc": {
+   "rows": 3253,
+   "first": null,
+   "last": null
+  },
+  "cboe_equitypc": {
+   "rows": 3253,
+   "first": null,
+   "last": null
+  },
+  "cboe_indexpc": {
+   "rows": 3253,
+   "first": null,
+   "last": null
+  },
+  "y_move": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_tnx": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_irx": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_tyx": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_dxy": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_wti": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_gold": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_copper": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_spx": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_ndx": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_rut": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_spxew": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_nya": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_btc": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_yvix": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_yvix3m": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_yvvix": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_yskew": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "y_shy": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 429: Too Many Requests"
+  },
+  "fomc_calendar": {
+   "rows": 57,
+   "first": null,
+   "last": null
+  },
+  "fomc_2007": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2008": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2009": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2010": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2011": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2012": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2013": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2014": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2015": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2016": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2017": {
+   "rows": 6,
+   "first": null,
+   "last": null
+  },
+  "fomc_2018": {
+   "rows": 7,
+   "first": null,
+   "last": null
+  },
+  "fomc_2019": {
+   "rows": 8,
+   "first": null,
+   "last": null
+  },
+  "fomc_2020": {
+   "rows": 7,
+   "first": null,
+   "last": null
+  },
+  "fomc_2021": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "HTTP Error 404: Not Found"
+  },
+  "fred_DGS2": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_DGS10": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_DGS3MO": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_T10Y2Y": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_T10Y3M": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_BAMLH0A0HYM2": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_BAMLC0A0CM": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_BAMLH0A3HYC": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_NFCI": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_ANFCI": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_STLFSI4": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_DTWEXBGS": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_DFF": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_SOFR": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_WALCL": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_RRPONTSYD": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_WTREGEN": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_DCOILWTICO": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_T5YIE": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_T10YIE": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_VIXCLS": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_ICSA": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "The read operation timed out"
+  },
+  "fred_USEPUINDXD": {
+   "rows": 0,
+   "first": null,
+   "last": null,
+   "error": "skipped: time budget"
+  }
+ }
+}
