@@ -1,0 +1,98 @@
+{
+ "rows": 19965,
+ "sources": {
+  "fred_BAMLH0A0HYM2": {
+   "rows": 0,
+   "error": "TimeoutError('The read operation timed out')"
+  },
+  "fred_T10Y2Y": {
+   "rows": 0,
+   "error": "TimeoutError('The read operation timed out')"
+  },
+  "fred_DGS10": {
+   "rows": 0,
+   "error": "TimeoutError('The read operation timed out')"
+  },
+  "fred_DGS2": {
+   "rows": 0,
+   "error": "TimeoutError('The read operation timed out')"
+  },
+  "fred_NFCI": {
+   "rows": 0,
+   "error": "skipped: time budget"
+  },
+  "fred_BAMLC0A0CM": {
+   "rows": 0,
+   "error": "skipped: time budget"
+  },
+  "fred_T10Y3M": {
+   "rows": 0,
+   "error": "skipped: time budget"
+  },
+  "fred_DFF": {
+   "rows": 0,
+   "error": "skipped: time budget"
+  },
+  "treasury_2007": {
+   "rows": 1004
+  },
+  "treasury_2008": {
+   "rows": 1001
+  },
+  "treasury_2009": {
+   "rows": 1000
+  },
+  "treasury_2010": {
+   "rows": 1004
+  },
+  "treasury_2011": {
+   "rows": 1000
+  },
+  "treasury_2012": {
+   "rows": 1000
+  },
+  "treasury_2013": {
+   "rows": 1000
+  },
+  "treasury_2014": {
+   "rows": 1000
+  },
+  "treasury_2015": {
+   "rows": 1004
+  },
+  "treasury_2016": {
+   "rows": 1000
+  },
+  "treasury_2017": {
+   "rows": 1000
+  },
+  "treasury_2018": {
+   "rows": 996
+  },
+  "treasury_2019": {
+   "rows": 1000
+  },
+  "treasury_2020": {
+   "rows": 1004
+  },
+  "treasury_2021": {
+   "rows": 1004
+  },
+  "treasury_2022": {
+   "rows": 996
+  },
+  "treasury_2023": {
+   "rows": 1000
+  },
+  "treasury_2024": {
+   "rows": 1000
+  },
+  "treasury_2025": {
+   "rows": 996
+  },
+  "treasury_2026": {
+   "rows": 956
+  }
+ },
+ "seconds": 603
+}
