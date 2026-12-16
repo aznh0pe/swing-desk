@@ -32,7 +32,8 @@ def get(url, timeout=30):
 
 
 uni = json.loads(get("https://raw.githubusercontent.com/aznh0pe/swing-desk/data/universe.json"))
-rows_u = uni if isinstance(uni, list) else (uni.get("tickers") or uni.get("universe") or list(uni.values()))
+# Dec 15: the first run read the wrong key of universe.json, matched no ticker and saved nothing
+rows_u = uni if isinstance(uni, list) else (uni.get("items") or uni.get("tickers") or uni.get("universe") or [])
 want = set()
 for r in rows_u:
     t = r.get("ticker") if isinstance(r, dict) else r
@@ -41,6 +42,8 @@ for r in rows_u:
         want.add(str(t).upper().replace("-", "."))
         want.add(str(t).upper().replace("-", "/"))
 print("tickers wanted", len(want), flush=True)
+if len(want) < 500:
+    raise SystemExit(f"only {len(want)} tickers read from universe.json: stopping before any download")
 
 start, end = dt.date(2009, 8, 3), dt.date.today()
 days = [start + dt.timedelta(days=i) for i in range((end - start).days + 1)]
@@ -93,6 +96,8 @@ def one(d):
     return d, got, "+".join(kinds)
 
 
+first = one(dt.date(2024, 12, 2))     # one known day first, so a refusal shows in the log at once
+print("known day 2024-12-02:", len(first[1] or {}), "tickers,", first[2] or "no file answered", flush=True)
 recs, meta_days, fails = [], {}, 0
 with cf.ThreadPoolExecutor(12) as ex:
     for n, (d, got, kinds) in enumerate(ex.map(one, days)):
