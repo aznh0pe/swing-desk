@@ -30,7 +30,8 @@ A spec is plain JSON, so a new idea can be written, tested and promoted without 
 
 Expressions may use indicator frames (FRAME_NAMES), market series (MARKET_NAMES), calendar fields
 (dow 0=Mon..4=Fri, tdom = trading day of the month from 1, tdom_rev = trading days left in the
-month, 0 on its last session), numbers, + - * / and parentheses, lags x[n] (n sessions ago),
+month, 0 on its last session; the market series include nh52 / nl52, the share of the list at a 52-week closing
+high / low, and adv, the share that closed up today), numbers, + - * / and parentheses, lags x[n] (n sessions ago),
 rmin / rmax / rmean / rsum(x, n), min(a, b), max(a, b) and abs(x). Conditions are comparisons
 joined with and / or / not; all conditions must hold. {name} placeholders are filled from
 params (defaults) or the grid (variants tried on 2008-2021 data only).
@@ -61,7 +62,8 @@ FRAME_NAMES = {"open", "high", "low", "close", "volume", "sma5", "sma10", "sma20
                "vstd20", "gap_up", "rs_pct", "sector_up", "is_etf", "is_stock", "is_lev", "range",
                "beta250", "dcap250", "attn"}   # beta and downside capture vs SPY over 250 sessions (see indicators.py)
 MARKET_NAMES = {"spy", "spy_sma200", "spy_sma50", "spy_above200", "spy_dist200", "spy_ret5", "spy_rsi2",
-                "breadth50", "breadth200", "vix", "vix_ratio", "spy_bear_age"}
+                "breadth50", "breadth200", "vix", "vix_ratio", "spy_bear_age",
+                "nh52", "nl52", "adv"}   # Dec 15, 2026: share of the list at a 52-week closing high / low, share up today
 CAL_NAMES = {"dow", "tdom", "tdom_rev"}
 FUNCS = {"rmin": 2, "rmax": 2, "rmean": 2, "rsum": 2, "min": 2, "max": 2, "abs": 1}
 # sma10 added Nov 25, 2026: "sell when the close is back above the 10-day average" is one of the most common
@@ -122,17 +124,7 @@ class Evaluator:
 
     def _calendar(self) -> pd.DataFrame:
         if self._cal is None:
-            idx = self.c.index
-            fut, d = [], idx[-1].date()
-            for _ in range(25):  # finish the current month with the exchange calendar
-                d = cal.next_trading_day(d)
-                fut.append(pd.Timestamp(d))
-            alld = pd.DatetimeIndex(list(idx) + fut)
-            ym = pd.Series(alld.year * 100 + alld.month, index=alld)
-            tdom = ym.groupby(ym.values).cumcount() + 1
-            size = ym.groupby(ym.values).transform("size")
-            self._cal = pd.DataFrame({"dow": alld.dayofweek.astype(float), "tdom": tdom.values.astype(float),
-                                      "tdom_rev": (size - tdom).values.astype(float)}, index=alld).loc[idx]
+            self._cal = cal_frame(self.c.index)
         return self._cal
 
     def field(self, name: str) -> pd.DataFrame:
@@ -276,6 +268,22 @@ class Evaluator:
 _EVALS: dict = {}
 
 
+def cal_frame(idx) -> pd.DataFrame:
+    """dow, tdom and tdom_rev for every session in idx. The current month is finished with the exchange calendar, so
+    the newest session's tdom_rev is right on the day (not 0 because it is the last row). Shared by the rule
+    evaluator and the research state scan (Dec 15, 2026: the scan reads the days left in the month too)."""
+    fut, d = [], idx[-1].date()
+    for _ in range(25):
+        d = cal.next_trading_day(d)
+        fut.append(pd.Timestamp(d))
+    alld = pd.DatetimeIndex(list(idx) + fut)
+    ym = pd.Series(alld.year * 100 + alld.month, index=alld)
+    tdom = ym.groupby(ym.values).cumcount() + 1
+    size = ym.groupby(ym.values).transform("size")
+    return pd.DataFrame({"dow": alld.dayofweek.astype(float), "tdom": tdom.values.astype(float),
+                         "tdom_rev": (size - tdom).values.astype(float)}, index=alld).loc[idx]
+
+
 def evaluator(ind: dict) -> Evaluator:
     key = id(ind)
     ev = _EVALS.get(key)
@@ -363,6 +371,9 @@ RANGES = {
     "ibs": (0.0, 1.0, "where the close sits in the day's range, 0 (the low) to 1 (the high)"),
     "breadth50": (0.0, 1.0, "the share of the list above its 50-day average, 0 to 1"),
     "breadth200": (0.0, 1.0, "the share of the list above its 200-day average, 0 to 1"),
+    "nh52": (0.0, 1.0, "the share of the list closing at a 52-week closing high, 0 to 1 (0.04 = 4%)"),
+    "nl52": (0.0, 1.0, "the share of the list closing at a 52-week closing low, 0 to 1"),
+    "adv": (0.0, 1.0, "the share of the list that closed up today, 0 to 1"),
     "sector_up": (0.0, 1.0, "the share of the ticker's sector that is up, 0 to 1"),
     "spy_above200": (0.0, 1.0, "1 when SPY is above its 200-day average, else 0"),
     "is_etf": (0.0, 1.0, "1 or 0"), "is_stock": (0.0, 1.0, "1 or 0"), "is_lev": (0.0, 1.0, "1 or 0"),

@@ -340,6 +340,27 @@ def search_spec(spec: dict, ind: dict, P: dict, split, log=print) -> dict | None
     return best
 
 
+# Dec 15, 2026: "redundant" meant the live strategies already find most of an idea's trades. But finding is not sending:
+# the desk sends a trade only when the model grades it A+ (or needs it as a weekly top-up). The month-end leader dip
+# in a paused bull market passed with 85% wins on unseen data and was called redundant at 77% overlap, while the model
+# graded none of its signals A+ and held 72% of them below every bar (those won 86%). An overlapping idea whose
+# signals the model mostly holds back is a candidate: on its own record it would upgrade trades the desk now
+# discards, and the promotion check (the desk replay, win rate first) decides whether that helps.
+UPGRADE = {"max_aplus_share": 0.25, "min_held_share": 0.50, "min_held_trades": 80, "min_held_win": 0.76}
+
+
+def upgrades_held_back_trades(gp: dict | None, q: dict | None = None) -> bool:
+    """True when today's model grades at most a quarter of the idea's unseen signals A+ and holds at least half of them
+    below every bar, on 80+ trades that won 76%+ (the A+ win bar): the desk finds these trades but does not send them."""
+    q = q or UPGRADE
+    if not gp or "error" in gp:
+        return False
+    ap, hb = gp.get("aplus") or {}, gp.get("below_bars") or {}
+    return ((ap.get("share") if ap.get("share") is not None else 1.0) <= q["max_aplus_share"]
+            and (hb.get("share") or 0.0) >= q["min_held_share"] and (hb.get("trades") or 0) >= q["min_held_trades"]
+            and (hb.get("win_rate") or 0.0) >= q["min_held_win"])
+
+
 def grade_preview(tr: pd.DataFrame, P_live: dict, split) -> dict | None:
     """How an idea's unseen-period (2022-now) setups would grade with today's live model and bars: how many
     reach A+, how many fall in the weekly top-up band, and how each group did; plus calm vs stressed market
@@ -1035,6 +1056,15 @@ def evaluate_spec(spec: dict, ind: dict, P: dict, P_live: dict, split, now, by="
         gp = grade_preview(tr, P_live, split)
     except Exception as ex:  # the preview is a guide, never a reason to lose a test
         gp = {"error": repr(ex)[:200]}
+    upgrade = verdict == "redundant" and upgrades_held_back_trades(gp)
+    if upgrade:
+        verdict = "candidate"
+        hb = gp["below_bars"]
+        summary = (f"Candidate as an upgrade: {100 * ow:.1f}% of {on} trades won on unseen 2022-now data (profit factor "
+                   f"{opf:.2f}). The live strategies already find {100 * overlap:.0f}% of these trades, but finding is not "
+                   f"sending: today's model grades {100 * gp['aplus']['share']:.0f}% of them A+ and holds "
+                   f"{100 * hb['share']:.0f}% below every bar (those won {100 * hb['win_rate']:.0f}%). Graded on its own "
+                   "record it would send them; the promotion check replays the desk with it and decides.")
     if gp and "error" not in gp:
         summary += preview_sentence(gp)
     summary += condition_sentence(bc)
@@ -1066,7 +1096,7 @@ def evaluate_spec(spec: dict, ind: dict, P: dict, P_live: dict, split, now, by="
            "live_reason": live_reason, "variant": variant, "rules": R.describe({**spec, "params": variant, "grid": {}}),
            "train": _compact(st_train), "oos": _compact(st_test), "overlap_live": round(overlap, 3),
            "oos_signals_per_week": round(per_week, 2), "grade_preview": gp, "by_condition": bc, "all_weather": aw,
-           "graded": gc, "graded_ok": graded_ok, "payoff": {k: v for k, v in po.items() if k != "sentence"},
+           "graded": gc, "graded_ok": graded_ok, "upgrade_of_live": bool(upgrade), "payoff": {k: v for k, v in po.items() if k != "sentence"},
            "today": {k: v for k, v in tf.items() if k != "sentence"},
            **({"market_conditions": special["conditions"], "specialist": special} if special else
               ({"market_conditions": spec_conds} if spec_conds else {})),
@@ -1147,12 +1177,20 @@ STATE_MARKET = {
     "breadth50": lambda mk: mk["breadth50"],
     "breadth50_chg5": lambda mk: mk["breadth50"] - mk["breadth50"].shift(5),
     "breadth200": lambda mk: mk["breadth200"],
+    # Dec 15, 2026 (scope sprint): states the scan could not see. A paused market (few new highs), a recent washout,
+    # a recent thrust day and the days left in the month each moved the win rate of every trigger tested.
+    "nh52": lambda mk: mk["nh52"],
+    "nl52": lambda mk: mk["nl52"],
+    "breadth50_min20": lambda mk: mk["breadth50"].rolling(20).min(),
+    "adv_max10": lambda mk: mk["adv"].rolling(10).max(),
+    "tdom_rev": lambda mk: R.cal_frame(mk.index)["tdom_rev"],
 }
 STATE_STOCK = ("rsi2", "atr_pct", "dist50", "dist200", "rs_pct", "ret5", "ibs", "adx14", "vol_ratio", "streak", "depth_atr", "slope200")
 STATE_STOCK_EXTRA = ("beta250", "dcap250", "attn")   # stock states that are not model features: looked up from the indicator frames
 STATE_EXPR = {"vix_chg3": "(vix / vix[3] - 1)", "vix_ratio_max5": "rmax(vix_ratio, 5)", "spy_ret3": "(spy / spy[3] - 1)",
               "spy_ret20": "(spy / spy[20] - 1)", "spy_below_20d_high": "(spy / rmax(spy, 20) - 1)",
-              "breadth50_chg5": "(breadth50 - breadth50[5])"}
+              "breadth50_chg5": "(breadth50 - breadth50[5])", "breadth50_min20": "rmin(breadth50, 20)",
+              "adv_max10": "rmax(adv, 10)"}
 
 
 def state_scan(spec: dict, ind: dict, P: dict, split, buckets=(0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0),

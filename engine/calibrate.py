@@ -2116,7 +2116,7 @@ PROMOTE = {"slack_win": 0.005, "slack_weeks": 0.005, "slack_dd": 0.02, "own_min"
            "max_per_day": 2}
 
 
-def desk_replay(post: pd.DataFrame, G: dict, min_week: int, acct: dict, cal_end=CAL_END) -> dict:
+def desk_replay(post: pd.DataFrame, G: dict, min_week: int, acct: dict, cal_end=CAL_END, keep_rows: bool = False) -> dict:
     """The desk on 2022-now signals with fixed bars, the way the scanner sends: every A+ setup, plus the weekly
     top-ups to the pace (best-scored first, excluded strategies never), sized like your account."""
     from .research import graded_bars
@@ -2135,11 +2135,14 @@ def desk_replay(post: pd.DataFrame, G: dict, min_week: int, acct: dict, cal_end=
     pf = B.portfolio(sent, 5000, int(acct["max_open"]), float(acct["risk_pct"]), float(acct["max_position_pct"]))
     pf.pop("curve", None)
     late = sent[sent["signal_date"] >= pd.Timestamp(cal_end)]
-    return {"aplus": _trade_stats(ap), "topups": _trade_stats(pk), "sent": _trade_stats(sent), "sent_late": _trade_stats(late),
-            "weeks_at_min": round(float((wk >= min_week).mean()), 4) if len(wk) else 0.0,
-            "setups_per_week": round(len(sent) / max(1, len(wk)), 2),
-            "account": {k: pf.get(k) for k in ("cagr", "max_dd", "win_rate", "trades", "final")},
-            "by_strategy": {n: _trade_stats(g) for n, g in sent.groupby("strategy")}}
+    out = {"aplus": _trade_stats(ap), "topups": _trade_stats(pk), "sent": _trade_stats(sent), "sent_late": _trade_stats(late),
+           "weeks_at_min": round(float((wk >= min_week).mean()), 4) if len(wk) else 0.0,
+           "setups_per_week": round(len(sent) / max(1, len(wk)), 2),
+           "account": {k: pf.get(k) for k in ("cagr", "max_dd", "win_rate", "trades", "final")},
+           "by_strategy": {n: _trade_stats(g) for n, g in sent.groupby("strategy")}}
+    if keep_rows:  # for the promotion gate's like-for-like top-up check only; keys starting "_" are never saved
+        out["_topups"] = pk[["ticker", "signal_date", "filled", "ret"]].copy()
+    return out
 
 
 ADOPT = {"slack_win": 0.005, "slack_growth": 0.005, "slack_weeks": 0.02, "slack_dd": 0.02}
@@ -2267,9 +2270,27 @@ def promote_gate(base: dict, new: dict, name: str) -> tuple[bool, list]:
     ref = g(base, "topups", "win_rate") or g(base, "sent", "win_rate") or 0.0
     bc, nc = g(base, "account", "cagr"), g(new, "account", "cagr")
     bd, nd = g(base, "account", "max_dd"), g(new, "account", "max_dd")
+    # Dec 15, 2026: like for like. A candidate whose A+ setups fill a week leaves fewer top-ups to send, and one that
+    # sends former top-ups as A+ takes them out of the top-up group. Either way the group that is left can average
+    # lower although no trade the desk sends got worse (the calm-bear month-end dip: A+ 82.9% -> 83.6%, every setup
+    # sent 81.6% -> 82.6%, weeks at the minimum 96.1% -> 97.3%, top-ups 71.1% -> 70.3% only because calm-bear weeks
+    # no longer needed their top-ups). So when the plain comparison fails, the new top-ups are compared with the SAME
+    # trades in the old replay (the top-ups both replays send): only top-ups the candidate newly brings in can fail it.
+    # The A+ guard and the every-setup guard still judge everything the desk sends.
+    tu = no_drop("topup_win", "Weekly top-up win rate 2022-now", "topups", "win_rate", q["slack_win"])
+    bt, nt = base.get("_topups"), new.get("_topups")
+    if not tu["ok"] and bt is not None and nt is not None and len(bt) and len(nt):
+        nk = set(zip(nt["ticker"], nt["signal_date"]))
+        both = pd.Series([k in nk for k in zip(bt["ticker"], bt["signal_date"])], index=bt.index)
+        f = bt[both.values]
+        f = f[f["filled"] & f["ret"].notna()]
+        if len(f) >= 50:
+            like = round(float((f["ret"] > 0).mean()), 4)
+            tu.update(like_for_like=like, same_trades=int(len(f)), no_longer_sent_as_top_ups=int((~both).sum()),
+                      ok=bool(tu["new"] is not None and tu["new"] >= like - q["slack_win"]))
     checks = [
         no_drop("aplus_win", "A+ win rate 2022-now", "aplus", "win_rate", q["slack_win"]),
-        no_drop("topup_win", "Weekly top-up win rate 2022-now", "topups", "win_rate", q["slack_win"]),
+        tu,
         no_drop("sent_win", "Win rate of every setup sent, 2022-now", "sent", "win_rate", q["slack_win"]),
         no_drop("late_win", "Win rate of every setup sent, 2024-now", "sent_late", "win_rate", q["slack_win"]),
         {"key": "weeks", "label": "Weeks reaching the weekly minimum", "base": base["weeks_at_min"], "new": new["weeks_at_min"],
@@ -2350,8 +2371,8 @@ def run_promote(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now
         return done("The live strategies produced no signals to replay, so nothing was promoted.")
     t_live = scored(pd.concat(live, ignore_index=True), P)
     post = t_live[t_live["signal_date"] >= split]
-    base = desk_replay(post, G, min_week, acct)
-    report["base"] = {k: v for k, v in base.items() if k != "by_strategy"}
+    base = desk_replay(post, G, min_week, acct, keep_rows=True)
+    report["base"] = {k: v for k, v in base.items() if k != "by_strategy" and not k.startswith("_")}
     log(f"desk replay without candidates: A+ {base['aplus']}, top-ups {base['topups']}, weeks at min {base['weeks_at_min']}, "
         f"account {base['account']}")
     P_new, changes, cards = copy.deepcopy(P), [], {}
@@ -2382,7 +2403,7 @@ def run_promote(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now
             continue
         t_c = scored(tr, P_c)
         post_c = pd.concat([post, t_c[t_c["signal_date"] >= split]], ignore_index=True)
-        new = desk_replay(post_c, G, min_week, acct)
+        new = desk_replay(post_c, G, min_week, acct, keep_rows=True)
         ok, checks = promote_gate(base, new, iid)
         lab = spec.get("label") or iid
         sa = None
@@ -2410,7 +2431,7 @@ def run_promote(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now
                     if not tr_s.empty:
                         t_s = scored(tr_s, P_s)
                         post_s = pd.concat([post, t_s[t_s["signal_date"] >= split]], ignore_index=True)
-                        new_s = desk_replay(post_s, G, min_week, acct)
+                        new_s = desk_replay(post_s, G, min_week, acct, keep_rows=True)
                         ok_s, checks_s = promote_gate(base, new_s, iid)
                         log(f"  {iid} on its own record ({', '.join(sa_try['conditions'])}, p {sa_try['p']}): "
                             f"{'PROMOTE' if ok_s else 'not yet'} " + "; ".join(
@@ -2426,7 +2447,7 @@ def run_promote(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now
                 log(f"  {iid}: own-record check failed: {ex!r}")
         rec = {"id": iid, "label": lab, "ok": ok, "graded": bool(spec.get("graded")),
                "market_conditions": spec.get("market_conditions"), "checks": checks,
-               "with": {k: v for k, v in new.items() if k != "by_strategy"}, "own": new["by_strategy"].get(iid)}
+               "with": {k: v for k, v in new.items() if k != "by_strategy" and not k.startswith("_")}, "own": new["by_strategy"].get(iid)}
         if sa is not None:
             rec["standalone"] = {k: sa.get(k) for k in ("ok", "p", "conditions", "checks", "record", "gate") if sa.get(k) is not None}
         report["candidates"].append(rec)

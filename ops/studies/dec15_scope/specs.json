@@ -1,0 +1,107 @@
+[
+ {
+  "id": "R_TOM_PAUSED_BULL_LEADER_DIP",
+  "label": "Month-End Leader Dip in a Paused Bull Market",
+  "family": "Calendar flows / market internals",
+  "about": "Own design (Dec 15, 2026). A calm bull market in which 4% or fewer of stocks close at 52-week highs has paused. In the last five sessions of a month, when month-end and new-month money comes in, a strong stock above its 50-day and 200-day averages that has closed lower three sessions running is bought at the close and sold at the first close above its 5-day average. The same dip mid-month, or with many stocks at new highs, wins far less often in both test periods.",
+  "source": {
+   "title": "Swing Desk own design (scope sprint, Dec 15 2026: calendar flows and market internals)",
+   "url": "https://github.com/aznh0pe/swing-desk"
+  },
+  "universe": "stock",
+  "conditions": [
+   "tdom_rev <= 4",
+   "nh52 <= 0.04",
+   "close > sma200",
+   "close > sma50",
+   "rs_pct > 0.7",
+   "close < close[1]",
+   "close[1] < close[2]",
+   "close[2] < close[3]"
+  ],
+  "entry": {
+   "kind": "close"
+  },
+  "stop": {
+   "atr": 3.0
+  },
+  "target": {
+   "atr": 2.5
+  },
+  "exit": "sma5",
+  "max_hold": 7,
+  "valid_days": 1,
+  "market_conditions": [
+   "bull_calm"
+  ],
+  "aim": "all_weather"
+ },
+ {
+  "id": "R_TOM_PAUSED_BULL_ETF_DIP",
+  "label": "Month-End ETF Dip in a Paused Bull Market",
+  "family": "Calendar flows / market internals",
+  "about": "Own design (Dec 15, 2026). The same state as the leader dip (calm bull market, few stocks at 52-week highs, last five sessions of the month), on unleveraged ETFs: an ETF above its 200-day average that closes under its 5-day average with a low 2-day RSI is bought at the close and sold at the first close above its 5-day average. ETFs carry no single-company news, so the worst loss tested was about half the stock version's.",
+  "source": {
+   "title": "Swing Desk own design (scope sprint, Dec 15 2026: calendar flows and market internals)",
+   "url": "https://github.com/aznh0pe/swing-desk"
+  },
+  "universe": "etf",
+  "conditions": [
+   "tdom_rev <= 4",
+   "nh52 <= 0.04",
+   "close > sma200",
+   "close < sma5",
+   "rsi2 < 30",
+   "is_lev < 0.5"
+  ],
+  "entry": {
+   "kind": "close"
+  },
+  "stop": {
+   "atr": 3.0
+  },
+  "target": {
+   "atr": 2.5
+  },
+  "exit": "sma5",
+  "max_hold": 7,
+  "valid_days": 1,
+  "market_conditions": [
+   "bull_calm"
+  ],
+  "aim": "all_weather"
+ },
+ {
+  "id": "R_TOM_CALM_BEAR_GREEN_DIP",
+  "label": "Month-End Dip That Closes Green in a Calm Bear Market",
+  "family": "Calendar flows / market internals",
+  "about": "Own design (Dec 15, 2026). In a calm bear market (SPY under its 200-day average, no selloff under way) almost no day has an A+ setup. In the last seven sessions of a month a steady stock or ETF (average daily range under 4% of its price) that sits under its 5-day average but closes above its open, so buyers held the day, is bought at the close and sold at the first close above the prior day's high. Mid-month the same dip won about ten points less often, and without the green close the worst years fell under half.",
+  "source": {
+   "title": "Swing Desk own design (scope sprint, Dec 15 2026: calendar flows and market internals)",
+   "url": "https://github.com/aznh0pe/swing-desk"
+  },
+  "universe": "all",
+  "conditions": [
+   "tdom_rev <= 6",
+   "close > open",
+   "close < sma5",
+   "atr_pct < 0.04"
+  ],
+  "entry": {
+   "kind": "close"
+  },
+  "stop": {
+   "atr": 3.0
+  },
+  "target": {
+   "atr": 2.0
+  },
+  "exit": "prev_high",
+  "max_hold": 7,
+  "valid_days": 1,
+  "market_conditions": [
+   "bear_calm"
+  ],
+  "aim": "all_weather"
+ }
+]

@@ -219,6 +219,16 @@ def compute(w: dict, universe: pd.DataFrame | None = None, compact: bool | None 
     st = c.loc[:, ref]  # breadth is measured on the core tier, so it means the same with a wider universe
     mk["breadth50"] = (st > ind["sma50"].loc[:, st.columns]).sum(axis=1) / st.notna().sum(axis=1).replace(0, np.nan)
     mk["breadth200"] = (st > ind["sma200"].loc[:, st.columns]).sum(axis=1) / st.notna().sum(axis=1).replace(0, np.nan)
+    # Dec 15, 2026: market internals the rules could not read before (the owner: expand the scope, find states that
+    # have not been used). nh52 / nl52 = the share of the core list closing at a 252-session closing high / low; adv =
+    # the share of the core list that closed up today. Few new highs in a calm bull market marks a market that has
+    # paused: there, and in bear markets, dips bought in the last sessions of a month won far more often than the same
+    # dips mid-month in both test periods (ops/studies/dec15_scope). Measured on the core tier, like breadth.
+    _n = st.notna().sum(axis=1).replace(0, np.nan)
+    mk["nh52"] = (st >= st.rolling(252, min_periods=120).max()).sum(axis=1) / _n
+    mk["nl52"] = (st <= st.rolling(252, min_periods=120).min()).sum(axis=1) / _n
+    _chg = st.diff()
+    mk["adv"] = (_chg > 0).sum(axis=1) / _chg.notna().sum(axis=1).replace(0, np.nan)
     vix = series("^VIX")
     if vix is None:
         vix = pd.Series(np.nan, index=c.index)
