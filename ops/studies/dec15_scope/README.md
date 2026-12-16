@@ -87,6 +87,15 @@ top-ups left are the same trades as before (like for like 70.3%); 65 top-ups wer
 - The thinner paused-bull variants (2.8% at highs) win 84% to 85% but have 31 unseen signal days, under the 40 the
   own-record route needs.
 
+## 6b. First read of the volatility term structure and Fed days (lift_e.py; prior-day Cboe values)
+
+The macro probe returned Cboe's volatility indexes (VIX3M from Sep 2009, VVIX, SKEW, VIX9D from 2011) and 165 Fed
+meeting dates; Yahoo and FRED refused GitHub's runners that night. Median lift across trigger tables, 2008-2021 /
+2022-now: on quiet calm-bull days 1 to 3 points (not a solution there); in calm bear markets 9-day volatility low
+against the VIX +7.5 / +8.6 points, low volatility of volatility (VVIX) +6.0 / +7.8, an easing term structure
++4.5 / +5.1, on all four tables; in bear selloffs a term structure inverted for 20 sessions +17.6 / +16.3 and a
+low SKEW +13.7 / +14.5. Not read year by year yet: the next sprint session does that before anything is designed.
+
 ## 7. Next (the nightly sprint backlog, /ops/studies are added as each is done)
 
 1. Teach the grading model the new readings (days left in the month, share at 52-week highs, market condition
