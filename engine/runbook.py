@@ -237,8 +237,13 @@ Nothing is kept only to be stored: every daily review starts from the whole hist
   save. The chat cannot send file writes to the database, so it hands these to a one-off run with the entries in
   its prompt; the run writes a receipt to runs/ and is deleted only after the receipt shows it finished.
 - **Publishing**: `python3 ops/build_prompts.py --artifact <url> --out ops/generated` (no change to ops/generated
-  means no prompt rollout), `python3 ops/publish_engine.py`, publish the files it lists, compare checksums
-  (index.html is served inside a standard page wrapper; only the wrapper may differ), commit, push. Never publish
+  means no prompt rollout), `python3 ops/publish_engine.py`, commit, push to GitHub, and only then publish:
+  `python3 ops/ship.py gate` lists the files once GitHub main is that commit, the manifest matches the code and the
+  privacy scan passes (Dec 15, 2026: a fix was published before its push, the push was refused, and the review told
+  the owner the two copies differed; a refused push now means nothing is published and the owner is told in the
+  chat at once). Compare checksums (index.html is served inside a standard page wrapper; only the wrapper may
+  differ), then `python3 ops/ship.py done <version>`. Every chat relay check-in verifies the two copies match
+  (`python3 ops/ship.py verify`). Never publish
   during 12:20-12:45, 2:00-2:30 or 3:10-3:40 PM on weekdays, or around the Saturday 10:14 AM, Sunday 10:23 AM and
   Sunday 4:17 / 5:07 PM runs and the 5:17 / 5:47 AM checks.
 - **Prompt changes** are rolled out from the chat (scheduled runs cannot change scheduled tasks) with the exact
