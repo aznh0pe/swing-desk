@@ -26,16 +26,26 @@ out.mkdir(parents=True, exist_ok=True)
 meta, rows = {}, []
 
 
-def get(url, timeout=40, tries=3):
+T0 = time.time()
+BUDGET = 14 * 60     # Dec 15: the first run hung on a slow source past the workflow's limit and saved nothing
+
+
+def left():
+    return BUDGET - (time.time() - T0)
+
+
+def get(url, timeout=15, tries=2):
     last = None
     for k in range(tries):
+        if left() < 5:
+            raise TimeoutError("probe time budget used up")
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(2 + 3 * k)
+            time.sleep(1)
     raise last
 
 
@@ -81,27 +91,6 @@ for name in ("totalpc", "equitypc", "indexpc"):
         note(f"cboe_{name}", n)
     except Exception as e:  # noqa: BLE001
         note(f"cboe_{name}", err=e)
-
-# ---- FRED (no key needed for the graph csv)
-FRED = ["DGS2", "DGS10", "DGS3MO", "T10Y2Y", "T10Y3M", "BAMLH0A0HYM2", "BAMLC0A0CM", "BAMLH0A3HYC", "NFCI", "ANFCI", "STLFSI4",
-        "DTWEXBGS", "DFF", "SOFR", "WALCL", "RRPONTSYD", "WTREGEN", "DCOILWTICO", "T5YIE", "T10YIE", "VIXCLS", "ICSA", "USEPUINDXD"]
-for sid in FRED:
-    try:
-        txt = get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd=2006-01-01").decode("utf-8", "replace")
-        n, first, last = 0, None, None
-        for r in list(csv.reader(io.StringIO(txt)))[1:]:
-            try:
-                v = float(r[1])
-            except Exception:  # noqa: BLE001
-                continue
-            rows.append((r[0], f"fred_{sid.lower()}", v))
-            first = first or r[0]
-            last = r[0]
-            n += 1
-        note(f"fred_{sid}", n, first=first, last=last)
-    except Exception as e:  # noqa: BLE001
-        note(f"fred_{sid}", err=e)
-    time.sleep(0.4)
 
 # ---- Yahoo daily closes: indexes and futures the desk's universe does not hold
 YH = {"^MOVE": "move", "^TNX": "tnx", "^IRX": "irx", "^TYX": "tyx", "DX-Y.NYB": "dxy", "CL=F": "wti", "GC=F": "gold", "HG=F": "copper",
@@ -175,6 +164,31 @@ for year in range(2007, 2022):
         note(f"fomc_{year}", err=e)
     time.sleep(0.3)
 (out / "fomc.json").write_text(json.dumps(sorted(fomc)))
+
+# ---- FRED (no key needed for the graph csv)
+FRED = ["DGS2", "DGS10", "DGS3MO", "T10Y2Y", "T10Y3M", "BAMLH0A0HYM2", "BAMLC0A0CM", "BAMLH0A3HYC", "NFCI", "ANFCI", "STLFSI4",
+        "DTWEXBGS", "DFF", "SOFR", "WALCL", "RRPONTSYD", "WTREGEN", "DCOILWTICO", "T5YIE", "T10YIE", "VIXCLS", "ICSA", "USEPUINDXD"]
+for sid in FRED:
+    if left() < 30:
+        note(f"fred_{sid}", err="skipped: time budget")
+        continue
+    try:
+        txt = get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd=2006-01-01").decode("utf-8", "replace")
+        n, first, last = 0, None, None
+        for r in list(csv.reader(io.StringIO(txt)))[1:]:
+            try:
+                v = float(r[1])
+            except Exception:  # noqa: BLE001
+                continue
+            rows.append((r[0], f"fred_{sid.lower()}", v))
+            first = first or r[0]
+            last = r[0]
+            n += 1
+        note(f"fred_{sid}", n, first=first, last=last)
+    except Exception as e:  # noqa: BLE001
+        note(f"fred_{sid}", err=e)
+    time.sleep(0.4)
+
 
 with gzip.open(out / "macro.csv.gz", "wt", newline="") as f:
     w = csv.writer(f)
