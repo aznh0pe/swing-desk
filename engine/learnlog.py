@@ -363,7 +363,9 @@ def portfolio_stats(alerts: list, shadow: list, trades: list, ledger: list, toda
                            f"{lo['placed'] - lo['filled']}, on {lo.get('missed_days', 0)} day(s)), and every order whose "
                            "price traded through filled: the orders are placed right, nothing to change on your side. "
                            "Unfilled orders cost trades, not money; the desk measures how far each missed price stayed "
-                           "above its limit and tests shallower limits in its research.")
+                           "above its limit, and every checks run tests each strategy's limit a little shallower and deeper "
+                           "(engine/limits.py): one moves only if it then wins more often in both test periods and the "
+                           "desk replay passes the adoption gate.")
         else:
             lessons.append(head + f" {nd} miss(es) were prices that never traded below the limit; {ex} traded through "
                            "it and still did not fill: check those orders' price and when they went in (see unfilled "

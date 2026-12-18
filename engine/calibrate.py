@@ -1964,7 +1964,7 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
     tgt = (pdoc.get("params") if isinstance(pdoc.get("params"), dict) else pdoc) if pdoc is not None else base
     # Hold windows (Dec 12, 2026; see holds.py): checked here because this step runs in the weekly recalibration and
     # in every checks run, on the parameters about to be saved, so a change is saved with them and through the gate.
-    hold_line, hold_rep = None, None
+    hold_line, hold_rep, limit_line, limit_rep, ind_c = None, None, None, None, None
     if tgt and (tgt.get("models") or {}).get("_pooled") and (tgt.get("grading") or {}).get("aplus_score"):
         try:
             from . import holds as HO
@@ -1984,15 +1984,37 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
         except Exception as e:   # the tier check's own result is still saved
             hold_line = f"Hold windows could not be checked in this run ({type(e).__name__}: {str(e)[:160]}); they stay as they are."
             log(hold_line)
-    (out / "tiers_report.json").write_text(json.dumps({"tiers": block, "changelog": line + (" " + hold_line if hold_line else ""),
-                                                       "holds": {k: (hold_rep or {}).get(k) for k in ("adopted", "holds", "proposed")}},
+        # Buy limits (Dec 17, 2026; see limits.py): the same place and the same gate, after the holds, on the
+        # parameters with any hold change already in them.
+        try:
+            from . import limits as LM
+            w = ind = None
+            gc.collect()
+            st_h = state.get("settings") or {}
+            Pl = S.params_with_defaults(copy.deepcopy(tgt))
+            acct_l = {"max_open": int(st_h.get("max_open_positions") or Pl["risk"]["max_open"]),
+                      "risk_pct": float(st_h.get("risk_pct") or Pl["risk"]["risk_pct"]),
+                      "max_position_pct": float(st_h.get("max_position_pct") or Pl["risk"]["max_position_pct"])}
+            if ind_c is None:
+                ind_c = I.compute(D.load_history(data_dir), D.load_universe(data_dir))
+            limit_rep = LM.check(ind_c, Pl, int(st_h.get("min_setups_week", 5)), acct_l, split, now, log)
+            for n_, k_ in (limit_rep.get("limits") or {}).items():
+                LM.set_limit(tgt, n_, k_, stamp)
+            limit_line = limit_rep.get("line")
+            (out / "limits_report.json").write_text(json.dumps(limit_rep, indent=1, default=str))
+        except Exception as e:
+            limit_line = f"Buy limits could not be checked in this run ({type(e).__name__}: {str(e)[:160]}); they stay as they are."
+            log(limit_line)
+    extra_lines = [x for x in (hold_line, limit_line) if x]
+    (out / "tiers_report.json").write_text(json.dumps({"tiers": block, "changelog": " ".join([line] + extra_lines),
+                                                       "holds": {k: (hold_rep or {}).get(k) for k in ("adopted", "holds", "proposed")},
+                                                       "limits": {k: (limit_rep or {}).get(k) for k in ("adopted", "limits", "proposed")}},
                                                       indent=1, default=str))
     if pdoc is not None:  # the weekly recalibration's document: add the block, it is saved with everything else
         tgt["tiers"] = block
         if isinstance(pdoc.get("changelog_entry"), list):
             pdoc["changelog_entry"].append(line)
-            if hold_line:
-                pdoc["changelog_entry"].append(hold_line)
+            pdoc["changelog_entry"].extend(extra_lines)
         if pathlib.Path(params_path).name == "doc_params.json":   # saved as it will be written (whole, or against details)
             _save_params_doc(pathlib.Path(params_path).parent, pdoc, state_dir)
         else:
@@ -2002,10 +2024,10 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
             base["tiers"] = block
             base["version"], base["updated"] = int(time.time()), stamp
             _save_params_doc(out, {"params": base, "updated_at": stamp,
-                                   "changelog_entry": [line] + ([hold_line] if hold_line else [])}, state_dir)
+                                   "changelog_entry": [line] + extra_lines}, state_dir)
     return {"status": block["ext"]["status"], "size_mult": block["ext"].get("size_mult"),
             "pwin_add": block["ext"].get("pwin_add", 0.0), "changed": bool(changed),
-            "reason": block["ext"]["reason"], "changelog": line, "holds": hold_line}
+            "reason": block["ext"]["reason"], "changelog": line, "holds": hold_line, "limits": limit_line}
 
 
 # ----------------------------------------------------------------------------- own-record (standalone) A+ strategies

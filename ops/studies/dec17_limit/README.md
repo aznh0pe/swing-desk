@@ -31,3 +31,28 @@ Applied: `custom.R_BEAR_YOUNG_PANIC.params.k = 0.1`, the spec's grid for k widen
 
 Lesson: a grid with no shallow value hides this. Next: a by-rule limit check for every limit strategy, like
 `engine/holds.py` for hold windows.
+
+## The same evening: the check by rule (engine/limits.py)
+
+`all_limits.py` runs the new check's measurement on all 15 enabled strategies whose limit is "close - k x ATR"
+(k moved by 0.1 and 0.2 either way, orders that never fill included, about 15 seconds). A move is proposed only when the
+filled trades win 0.5 points more often and each signal earns at least as much in both periods, and the weekly
+search's objective on 2008-2021 is not lower. Three proposals from that morning's parameters:
+
+| strategy | limit | filled 2008-2021 / 2022-now | won | per signal |
+|---|---|---|---|---|
+| Sharp Correction Panic | 0.3 -> 0.1 | 59% -> 72% / 61% -> 76% | 74.3% -> 75.2% / 77.0% -> 77.5% | 0.74% -> 0.80% / 0.81% -> 0.90% |
+| Cumulative RSI(2) Washout | 0.4 -> 0.2 | 46% -> 63% / 47% -> 66% | 67.5% -> 68.0% / 64.7% -> 65.4% | 0.24% -> 0.30% / 0.21% -> 0.26% |
+| Inside Day after a Dip | 0.3 -> 0.2 | 51% -> 59% / 52% -> 62% | 72.1% -> 72.7% / 71.8% -> 72.4% | 0.28% -> 0.32% / 0.25% -> 0.29% |
+
+The other twelve keep their limit: seven already buy at or near the close and get no better deeper; for the rest a
+shallower limit wins less often, or a deeper one earns less per signal.
+
+`rule_on_morning_params.py` runs the whole check (desk replay and adoption gate, with the account settings the engine
+reads from the state) on that morning's parameters. It reproduces the afternoon's change and stops there:
+the panic strategy's limit passes every line; the other two each miss the gate on simulated account growth once the
+panic change is in, so they are not moved. Gated all three together they would have passed against the morning's desk,
+which is why the check gates one change at a time against the desk with the changes kept so far.
+
+Wired into the tier step (`engine.calibrate tiers`), so it runs in every checks run and in the weekly recalibration,
+after the hold-window check. Tests: tests/test_limits.py.

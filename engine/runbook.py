@@ -246,6 +246,11 @@ Nothing is kept only to be stored: every daily review starts from the whole hist
   (`python3 ops/ship.py verify`). Never publish
   during 12:20-12:45, 2:00-2:30 or 3:10-3:40 PM on weekdays, or around the Saturday 10:14 AM, Sunday 10:23 AM and
   Sunday 4:17 / 5:07 PM runs and the 5:17 / 5:47 AM checks.
+- **A better parameter for a live rule** (Dec 17, 2026): a research test files a variant of a live rule as
+  "redundant", so it can never reach the promotion check. Hold windows (engine/holds.py) and buy limits
+  (engine/limits.py) are instead checked by rule in the tier step of every checks run and of the weekly
+  recalibration: a change is proposed only on both test periods and adopted only through the adoption gate, one
+  change at a time, with the owner's own account settings. Nothing of this kind waits for the chat.
 - **Prompt changes** are rolled out from the chat (scheduled runs cannot change scheduled tasks) with the exact
   text of ops/generated/<file>.md, the pre-market check and its backup together, in the same sitting as the engine change they need.
 - **One-off notes runs** start at least 10 minutes ahead (check the real time first), write a small receipt to
