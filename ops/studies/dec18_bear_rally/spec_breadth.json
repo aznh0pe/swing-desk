@@ -1,0 +1,8 @@
+{"id": "R_BREADTH_DAY_LAGGARD_BEAR_CALM", "label": "Oversold Laggard on a Broad Up Day, Quiet Bear Market",
+ "about": "Own design (Dec 18, 2026, after a week with no A+ setups during a rally in a quiet bear market). On a day when 70%+ of the desk's list closes up, a stock or ETF that also closed up but is still under its 5-day average with a low 2-day RSI has not yet joined the rally. Bought near the close, sold at the first close above the prior day's high. Quiet bear markets only: in stressed bear markets the same signal lost money in both periods.",
+ "family": "Market internals", "universe": "all", "regime": [], "market_conditions": ["bear_calm"],
+ "conditions": ["close > open", "adv >= {adv}", "close < sma5", "rsi2 < {r}"],
+ "params": {"adv": 0.7, "r": 25}, "grid": {"adv": [0.7, 0.75], "r": [20, 25]},
+ "entry": {"kind": "close"}, "exit": "prev_high", "max_hold": 7, "stop": {"atr": 3}, "target": {"atr": 2}, "valid_days": 1,
+ "aim": "all_weather",
+ "source": {"title": "Swing Desk own design (Dec 18 2026: A+ strategies for rallies inside a quiet bear market)", "url": "https://github.com/aznh0pe/swing-desk"}}
