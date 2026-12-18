@@ -309,6 +309,7 @@ pre.digest { white-space: pre-wrap; font-family: var(--f-mono); font-size: 12px;
 .idea .rules { font-family: var(--f-mono); font-size: 11.5px; color: var(--ink-3); overflow-wrap: anywhere; }
 .funnel { display: flex; flex-wrap: wrap; gap: 8px; }
 .funnel .kpi { min-width: 110px; flex: 1; }
+.warn-t { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .lesson { padding: 10px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); line-height: 1.45; }
 .lesson:last-child { border-bottom: 0; }
@@ -1628,9 +1629,68 @@ function viewConditions() {
     <li>Calm bull markets are where the desk most needs new strategies, so daily research is pointed there, and an all-weather idea is the best find.</li></ul></div>`;
   return html + `</section>`;
 }
+// Dec 18, 2026 (owner): how many strategies are live for A+ setups and for top-ups, how many ideas are being tested,
+// near passing or rejected, and the same for the last 7 days: coverage of the live strategies and how well research
+// feeds them. Research counts come from the research log; who sends what comes from params.coverage (engine/coverage.py).
+function researchIdeas() {
+  const P = S.params?.params || S.params;
+  const latest = {};
+  for (const r of S.results) { const k = r.idea_id; if (k && (!latest[k] || String(r.tested_at) > String(latest[k].tested_at))) latest[k] = r; }
+  return S.research.map((i) => ({ i, r: latest[i.id], st: ideaStatus(i, latest[i.id], P) }));
+}
+function viewCoverage() {
+  const P = S.params?.params || S.params; if (!P?.strategies) return "";
+  const cov = P.coverage || null;
+  const label = (n) => S.backtest?.strategies?.[n]?.label || P?.custom?.[n]?.label || n;
+  const DAY = 864e5, since = Date.now() - 7 * DAY;
+  const recent = (iso) => { const t = Date.parse(iso || ""); return Number.isFinite(t) && t >= since; };
+  const active = Object.entries(P.strategies).filter(([, sp]) => sp.enabled !== false && !sp.paused).map(([n]) => n);
+  const ideas = researchIdeas();
+  const isNear = (x) => x.st === "candidate" || x.st === "watch" || x.st === "held";
+  const isRej = (x) => x.st === "rejected" || x.st === "redundant";
+  const near = ideas.filter(isNear), rej = ideas.filter(isRej), queued = ideas.filter((x) => x.st === "queued");
+  const cand = near.filter((x) => x.st === "candidate").length;
+  // last 7 days
+  const promoted = active.filter((n) => recent(P.strategies[n].promoted?.at)).sort((a, b) => String(P.strategies[a].promoted.at).localeCompare(String(P.strategies[b].promoted.at)));
+  const offNow = Object.entries(P.strategies).filter(([, sp]) => sp.paused && recent(sp.paused.at || sp.paused_at)).map(([n]) => n);
+  const added = ideas.filter((x) => recent(x.i.created_at));
+  const tested = ideas.filter((x) => x.r && recent(x.r.tested_at));
+  const t7near = tested.filter(isNear), t7rej = tested.filter(isRej), t7live = tested.filter((x) => x.st === "live");
+  const before = active.length - promoted.length + offNow.length;
+  const names = (arr) => arr.map((n) => `<b>${esc(label(n))}</b> (${dShort(String(P.strategies[n].promoted?.at || P.strategies[n].paused?.at || "").slice(0, 10))})`).join(", ");
+  const sends = cov ? `${kpi("Send A+ setups", cov.sends_aplus, `${cov.aplus_and_topups} of them also send top-ups`)}${kpi("Send top-ups", cov.sends_topups, `${cov.sends_topups - cov.aplus_and_topups} send top-ups only`)}` : kpi("Send A+ / top-ups", "–", "filled in by the next daily review");
+  let html = `<section class="section" id="coverage"><div class="section-head"><h2>Coverage and research at a glance</h2><span class="meta">Live strategies, what they send, and how research feeds them${cov?.at ? ` · coverage replayed ${dtShort(cov.at)}` : ""}</span></div>
+    <h3 class="small muted" style="margin:0 0 6px;text-transform:uppercase;letter-spacing:.06em">Now</h3>
+    <div class="funnel">${kpi("Active strategies", active.length, "trading live")}${sends}${kpi("Being tested", queued.length, "ideas waiting for their test")}${kpi("Near passing", near.length, `${cand} candidate${cand === 1 ? "" : "s"}, ${near.length - cand} on watch`)}${kpi("Rejected", rej.length, `${rej.filter((x) => x.st === "redundant").length} of them repeat a live strategy`)}</div>
+    <h3 class="small muted" style="margin:14px 0 6px;text-transform:uppercase;letter-spacing:.06em">Last 7 days</h3>
+    <div class="funnel">${kpi("Became active", promoted.length, `${before} active 7 days ago → ${active.length} now`)}${kpi("Switched off", offNow.length, offNow.length ? "see below" : "none")}${kpi("New ideas", added.length, "designed or found")}${kpi("Ideas tested", tested.length, `${t7live.length} now live`)}${kpi("Near passing", t7near.length, "from this week's tests")}${kpi("Rejected", t7rej.length, "from this week's tests")}</div>`;
+  if (promoted.length || offNow.length) html += `<p class="small" style="margin:8px 0 0">${promoted.length ? `Became active: ${names(promoted)}.` : ""}${offNow.length ? ` Switched off: ${names(offNow)}.` : ""}</p>`;
+  if (cov?.by_condition) {
+    const lastScan = S.scans.find((x) => x.market?.condition); const today = lastScan?.market?.condition;
+    const bc = cov.by_condition;
+    const cell = (k) => { const c = bc[k] || {}; const thin = (c.aplus_strategies || 0) <= 2;
+      return `<td class="n ${k === today ? "today" : ""}"><b class="${thin ? "warn-t" : ""}">${esc(c.aplus_strategies ?? "–")}</b></td>`; };
+    const row = (lab, f) => `<tr><th>${lab}</th>${COND_KEYS.map((k) => `<td class="n ${k === today ? "today" : ""}">${f(bc[k] || {})}</td>`).join("")}</tr>`;
+    html += `<h3 class="small muted" style="margin:14px 0 6px;text-transform:uppercase;letter-spacing:.06em">A+ coverage by market condition (2022–now replay)</h3>
+      <div class="tbl-wrap"><table class="cond-tbl"><thead><tr><th></th>${COND_KEYS.map((k) => `<th class="n ${k === today ? "today" : ""}">${esc(COND_LABEL[k])}${k === today ? " · today" : ""}</th>`).join("")}</tr></thead><tbody>
+      <tr><th>Live strategies sending A+ here</th>${COND_KEYS.map(cell).join("")}</tr>
+      ${row("Share of market days", (c) => c.share_of_sessions != null ? pct(100 * c.share_of_sessions, 0) : "–")}
+      ${row("Days with an A+ setup", (c) => c.share_with_aplus != null ? `${pct(100 * c.share_with_aplus, 0)} <span class="muted">(${esc(c.sessions_with_aplus)} of ${esc(c.sessions)})</span>` : "–")}
+      ${row("A+ win rate", (c) => c.aplus_win != null ? `${pct(100 * c.aplus_win, 0)} <span class="muted">(${esc(c.aplus_setups)})</span>` : "–")}
+      </tbody></table></div>`;
+    const thin = COND_KEYS.filter((k) => (bc[k]?.aplus_strategies || 0) <= 2);
+    if (thin.length) html += `<div class="banner warn" style="margin-top:8px"><b>Thin A+ coverage:</b> ${thin.map((k) => `${esc(COND_LABEL[k].toLowerCase())} (${esc(bc[k].aplus_strategies)} strateg${bc[k].aplus_strategies === 1 ? "y" : "ies"}: ${(bc[k].strategies || []).map((n) => esc(label(n))).join(", ") || "none"})`).join("; ")}. These are the research priority: weeks in these markets lean on top-ups.</div>`;
+    const rows = Object.entries(cov.by_strategy || {}).sort((a, b) => (b[1].aplus - a[1].aplus) || (b[1].topups - a[1].topups));
+    const wr = (n, w) => n ? `${esc(n)}${w != null ? ` <span class="muted">won ${pct(100 * w, 0)}</span>` : ""}` : `<span class="muted">0</span>`;
+    html += `<details style="margin-top:8px"><summary>Every live strategy: A+ setups and top-ups it sent in the 2022–now replay</summary><div class="tbl-wrap" style="margin-top:6px"><table><thead><tr><th>Strategy</th><th class="n">A+ setups</th><th class="n">Top-ups</th><th>A+ setups came in</th></tr></thead><tbody>
+      ${rows.map(([n, r]) => `<tr><td>${esc(r.label || label(n))}${r.topup_excluded ? ` <span class="muted small">(no top-ups)</span>` : ""}</td><td class="n">${wr(r.aplus, r.aplus_win)}</td><td class="n">${wr(r.topups, r.topup_win)}</td><td class="small">${Object.entries(r.aplus_by_condition || {}).map(([k, v]) => `${esc(COND_LABEL[k] || k)} ${esc(v)}`).join(" · ") || "–"}</td></tr>`).join("")}
+      </tbody></table></div><p class="small muted" style="margin:6px 0 0">${esc(cov.rule || "")}</p></details>`;
+  }
+  return html + `</section>`;
+}
 function viewLab() {
   const bt = S.backtest; const P = S.params?.params || S.params; const G = P?.grading || bt?.grading || {};
-  let html = viewGrades() + viewConditions() + `<section class="section"><div class="section-head"><h2>Strategy playbook</h2><span class="meta">${bt ? `Backtest ${esc(bt.period?.[0])} to ${esc(bt.period?.[1])} · ${esc(bt.tickers)} stocks & ETFs · out-of-sample from ${esc(bt.split)}` : "Backtest results load after the first calibration"}</span></div>`;
+  let html = viewCoverage() + viewGrades() + viewConditions() + `<section class="section"><div class="section-head"><h2>Strategy playbook</h2><span class="meta">${bt ? `Backtest ${esc(bt.period?.[0])} to ${esc(bt.period?.[1])} · ${esc(bt.tickers)} stocks & ETFs · out-of-sample from ${esc(bt.split)}` : "Backtest results load after the first calibration"}</span></div>`;
   if (G.aplus_score) {
     const gr = (G.aplus_bar_growth || []).filter((r) => r.account_cagr != null);
     const gc = gr.find((r) => r.chosen);
@@ -1772,10 +1832,7 @@ function ideaStatus(i, r, P) {
   return IDEA_PILL[r.verdict] ? r.verdict : "rejected";
 }
 function viewResearch() {
-  const P = S.params?.params || S.params;
-  const latest = {};
-  for (const r of S.results) { const k = r.idea_id; if (k && (!latest[k] || String(r.tested_at) > String(latest[k].tested_at))) latest[k] = r; }
-  const ideas = S.research.map((i) => ({ i, r: latest[i.id], st: ideaStatus(i, latest[i.id], P) }))
+  const ideas = researchIdeas()
     .sort((a, b) => IDEA_ORDER.indexOf(a.st) - IDEA_ORDER.indexOf(b.st) || String(b.r?.tested_at || "").localeCompare(String(a.r?.tested_at || "")));
   const count = (...k) => ideas.filter((x) => k.includes(x.st)).length;
   let html = `<section class="section"><div class="section-head"><h2>Research pipeline</h2><span class="meta">New strategy ideas, researched and backtested every trading day after the close</span></div>

@@ -2005,6 +2005,22 @@ def run_tiers(data_dir, state_dir, out_dir, split="2022-01-01", log=print, now=N
         except Exception as e:
             limit_line = f"Buy limits could not be checked in this run ({type(e).__name__}: {str(e)[:160]}); they stay as they are."
             log(limit_line)
+        # Strategy coverage (Dec 18, 2026; see coverage.py): which live strategies send A+ setups and top-ups, and in
+        # which market conditions, on the parameters as they now stand. For the Strategy lab; changes nothing.
+        try:
+            from . import coverage as CV
+            if ind_c is None:
+                ind_c = I.compute(D.load_history(data_dir), D.load_universe(data_dir))
+            st_c = state.get("settings") or {}
+            Pc = S.params_with_defaults(copy.deepcopy(tgt))
+            acct_c = {"max_open": int(st_c.get("max_open_positions") or Pc["risk"]["max_open"]),
+                      "risk_pct": float(st_c.get("risk_pct") or Pc["risk"]["risk_pct"]),
+                      "max_position_pct": float(st_c.get("max_position_pct") or Pc["risk"]["max_position_pct"])}
+            tgt["coverage"] = CV.build(ind_c, Pc, split, int(st_c.get("min_setups_week", 5)), acct_c, now, tgt.get("coverage"))
+            cv = tgt["coverage"]
+            log(f"Coverage: {cv['active']} live strategies, {cv['sends_aplus']} send A+ setups, {cv['sends_topups']} send top-ups.")
+        except Exception as e:
+            log(f"Strategy coverage could not be built in this run ({type(e).__name__}: {str(e)[:160]}); the last one stays.")
     extra_lines = [x for x in (hold_line, limit_line) if x]
     (out / "tiers_report.json").write_text(json.dumps({"tiers": block, "changelog": " ".join([line] + extra_lines),
                                                        "holds": {k: (hold_rep or {}).get(k) for k in ("adopted", "holds", "proposed")},
@@ -2162,8 +2178,10 @@ def desk_replay(post: pd.DataFrame, G: dict, min_week: int, acct: dict, cal_end=
            "setups_per_week": round(len(sent) / max(1, len(wk)), 2),
            "account": {k: pf.get(k) for k in ("cagr", "max_dd", "win_rate", "trades", "final")},
            "by_strategy": {n: _trade_stats(g) for n, g in sent.groupby("strategy")}}
-    if keep_rows:  # for the promotion gate's like-for-like top-up check only; keys starting "_" are never saved
-        out["_topups"] = pk[["ticker", "signal_date", "filled", "ret"]].copy()
+    if keep_rows:  # for the promotion gate's like-for-like top-up check and the coverage view; keys starting "_" are never saved
+        cols = [c for c in ("ticker", "signal_date", "filled", "ret", "strategy", "condition") if c in sent.columns]
+        out["_topups"] = pk[cols].copy()
+        out["_aplus"] = ap[cols].copy()
     return out
 
 

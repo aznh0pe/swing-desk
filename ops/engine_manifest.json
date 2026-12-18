@@ -1,5 +1,5 @@
 {
- "fingerprint": "e3bcdd981a9c",
+ "fingerprint": "0a887a0cc197",
  "files": [
   "engine/__init__.py",
   "engine/archive.py",
@@ -10,6 +10,7 @@
   "engine/calendar.py",
   "engine/calibrate.py",
   "engine/capacity.py",
+  "engine/coverage.py",
   "engine/data.py",
   "engine/docs.py",
   "engine/export.py",
@@ -57,6 +58,7 @@
   "engine/calendar.py.txt",
   "engine/calibrate.py.txt",
   "engine/capacity.py.txt",
+  "engine/coverage.py.txt",
   "engine/data.py.txt",
   "engine/docs.py.txt",
   "engine/export.py.txt",
