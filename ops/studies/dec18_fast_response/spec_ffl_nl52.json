@@ -1,0 +1,45 @@
+{
+ "about": "Rule variant of the live Fear Fade in a Leader (Dec 18, 2026 nightly sprint, after its live record fell to 34 of 53). Same rule, traded only when fewer than 0.2% of the desk's list closed at a 52-week low that day: 82.1% of 3,943 in 2008-2021 and 86.9% of 811 on unseen 2022-now, against 79.2% / 78.9% for the live rule; every year 70%+, where the live rule fell to 64% in 2020, 18% in 2021 and 70% in 2026 on days with more new lows. It would not have avoided the Nov 30-Dec 1 losses (no new lows those days).",
+ "conditions": [
+  "rs_pct >= 0.8",
+  "close > sma50",
+  "close < rmax(close, 10)",
+  "spy_above200 >= 0.5",
+  "(vix / vix[3] - 1) <= -{d}",
+  "nl52 < 0.002"
+ ],
+ "entry": {
+  "kind": "close"
+ },
+ "exit": "high7",
+ "family": "Momentum",
+ "grid": {
+  "d": [
+   0.15
+  ],
+  "t": [
+   2
+  ]
+ },
+ "id": "R_FEAR_FADE_LEADER_FEW_NEW_LOWS",
+ "label": "Fear Fade in a Leader, Few Stocks at 52-Week Lows",
+ "max_hold": 10,
+ "params": {
+  "d": 0.15,
+  "t": 2
+ },
+ "regime": [],
+ "source": {
+  "title": "Swing Desk own design (Dec 18, 2026: rule variant of R_FEAR_FADE_LEADER)",
+  "url": "https://github.com/aznh0pe/swing-desk"
+ },
+ "stop": {
+  "atr": 3.5
+ },
+ "target": {
+  "atr": "{t}"
+ },
+ "universe": "stock",
+ "valid_days": 1,
+ "aim": "all_weather"
+}
