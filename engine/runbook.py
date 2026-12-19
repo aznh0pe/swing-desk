@@ -248,7 +248,7 @@ Nothing is kept only to be stored: every daily review starts from the whole hist
   Sunday 4:17 / 5:07 PM runs and the 5:17 / 5:47 AM checks.
 - **A better parameter for a live rule** (Dec 17, 2026): a research test files a variant of a live rule as
   "redundant", so it can never reach the promotion check. Hold windows (engine/holds.py) and buy limits
-  (engine/limits.py) are instead checked by rule in the tier step of every checks run and of the weekly
+  (engine/limits.py) are instead checked by rule in the tier step of every daily review (since Dec 18), every checks run and the weekly
   recalibration: a change is proposed only on both test periods and adopted only through the adoption gate, one
   change at a time, with the owner's own account settings. Nothing of this kind waits for the chat.
 - **Prompt changes** are rolled out from the chat (scheduled runs cannot change scheduled tasks) with the exact

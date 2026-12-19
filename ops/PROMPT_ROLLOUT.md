@@ -179,3 +179,12 @@ Owner: a made-up Sunday refresh must be emailed, and a half day's scans are a gi
 - trig_01133cuNjg6ZqXLUQySRq99i (attention digest 6:13 PM) prompt := ops/attention_prompt.md (step 2b: list_triggers,
   Swing Desk tasks only, written to tasks.txt; step 3 passes --tasks). Rolled out 1:06 PM PT after engine 56dc420c3a0b
   was published (dashboard 1797368726-8dc7).
+
+## Dec 18, 2026 (evening): the daily review runs the tier step
+
+The tier step (wider list, hold windows, buy limits, Strategy lab coverage) ran only in the Saturday recalibration and in
+on-demand checks runs: params.tiers was last checked Dec 12, today's promotion was saved without it, and the coverage
+view did not count the strategy promoted today. The daily review now runs `engine.calibrate tiers` after promote (on
+$W/promo/doc_params.json when something was promoted, else on the live parameters, saving $W/tiers/doc_params.json),
+and records its changelog in the journal as "tier_step". Tested by hand on Dec 18's saved parameters: 2 min 22 s.
+- [ ] learning        trig_01V9Hsf7VTMtsod6AoHQnyiP (ops/generated/learning.md; model unchanged)

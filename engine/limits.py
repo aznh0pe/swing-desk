@@ -6,7 +6,7 @@ against 58.7% / 62.5% and won 75.2% / 77.6% against 74.3% / 77.0% (2008-2021 / 2
 file that as "redundant with the live rule" (every signal is the live rule's), so the finding sat in the run's problems
 until the adoption gate was run by hand from the chat; the weekly search could not find it either, because the rule's
 grid held only 0.3 and 0.6 (ops/studies/dec17_limit). So the limit is now checked by rule, like the hold window
-(holds.py), in the weekly recalibration and in every checks run:
+(holds.py), in the tier step of the daily review (since Dec 18), the weekly recalibration and any checks run:
   * every enabled strategy that buys at "close - k x ATR" is simulated with k moved by STEPS, orders that never fill
     included;
   * a new limit is proposed only when, in both 2008-2021 and 2022-now, the filled trades win more often (WIN points or

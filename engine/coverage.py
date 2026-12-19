@@ -8,7 +8,7 @@ replaying the desk as it stands (live strategies, model, bars and top-up rule) o
 setups go out as A+, which as top-ups, and how many A+ strategies each market condition has. A week like Dec 14-18
 (a rally in a quiet bear market, no A+ setup) shows up here as a thin quiet-bear column.
 
-Built in the tier step of every checks run and of the weekly recalibration, saved as params["coverage"] with a short
+Built in the tier step of every daily review (since Dec 18), the weekly recalibration and any checks run, saved as params["coverage"] with a short
 daily history (one row a day, 60 days) for the 7-day view."""
 from __future__ import annotations
 
