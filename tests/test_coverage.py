@@ -107,8 +107,8 @@ def test_the_strategy_lab_shows_the_counts_now_and_for_the_last_7_days():
         b.close()
     assert not errs, errs
     flat = " ".join(txt.split()).lower()   # the numbers' labels are upper-cased by the page's style
-    assert "active strategies 4 trading live" in flat                        # R_D is paused
-    assert "send a+ setups 2" in flat and "send top-ups 2 1 send top-ups only" in flat
+    assert "active strategies 4 trading live = the next boxes added up" in flat                        # R_D is paused
+    assert "a+ only 1" in flat and "a+ and top-ups 1" in flat and "top-ups only 1" in flat and "not counted yet 1 promoted after the last replay" in flat
     assert "being tested 1" in flat and "near passing 2 1 candidate, 1 on watch" in flat
     assert "rejected 2 1 of them repeat a live strategy" in flat
     assert "became active 1 4 active 7 days ago → 4 now" in flat              # +1 promoted, -1 paused
