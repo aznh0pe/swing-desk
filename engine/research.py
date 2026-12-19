@@ -623,6 +623,30 @@ def payoff_track() -> dict:
     }
 
 
+def design_lesson(latest: dict) -> dict | None:
+    """Dec 18, 2026: of 91 ideas that reached candidate by then, 9 went live, 7 of them on their first day; the rest
+    waited because their setups were never sent in the desk replay (too few, or graded below the bars) or they
+    missed one check of the own-record A+ route. Read from the research log every day, so the designs aim at what
+    actually goes live."""
+    cands = [r for r in latest.values() if r.get("verdict") == "candidate"]
+    ar = [r for r in latest.values() if isinstance(r.get("aplus_route"), dict) and "error" not in r["aplus_route"]]
+    one = sorted((r for r in ar if r["aplus_route"].get("n_missed") == 1 and r.get("verdict") in ("candidate", "watch", "redundant")),
+                 key=lambda r: str(r.get("tested_at")), reverse=True)
+    one_ = [{"id": r.get("idea_id"), "label": r.get("label"), "missed": r["aplus_route"]["missed"][0].get("label"),
+             "value": r["aplus_route"]["missed"][0].get("value"), "need": r["aplus_route"]["missed"][0].get("need")} for r in one[:8]]
+    s = (f"{len(cands)} ideas have passed research as candidates; few go live (9 of 91 by Dec 18, 2026, 7 of them on their "
+         "first day), mostly because the desk replay sends too few of their setups "
+         "(60+ on 30+ signal days needed) or they miss one check of the A+-on-its-own-record route, which every strategy "
+         "promoted since Dec 15, 2026 went live through. Design for that route: 75%+ win rate by trade and by signal day in "
+         "both periods in the market conditions it trades, 300+ trades and 40+ signal days in 2022-now, 80+ signal days in "
+         "2008-2021, no year with 5+ signal days under 60%, and aim it at conditions where the desk has few A+ strategies "
+         "(Strategy lab coverage). Check the by-signal-day win rate and the weakest year before testing: they are the checks "
+         "candidates miss most.")
+    if one_:
+        s += " One check away right now: " + "; ".join(f"{x['label']} ({str(x['missed']).lower()})" for x in one_[:4]) + "."
+    return {"sentence": s, "one_check_from_aplus": one_}
+
+
 def research_focus(state_dir) -> dict | None:
     """What the desk needs most from new strategies right now, from the live grades and their records."""
     try:
@@ -940,6 +964,39 @@ def _compact(st: dict) -> dict:
     return {k: st.get(k) for k in STAT_KEYS if k in st}
 
 
+def _fmt_check(c: dict) -> str:
+    v = c.get("value")
+    if isinstance(v, float) and abs(v) <= 1.5 and c.get("key") not in ("train_pf", "oos_pf"):
+        vs = f"{100 * v:.1f}%"
+    elif isinstance(v, float):
+        vs = f"{v:.2f}"
+    else:
+        vs = "none" if v is None else str(v)
+    return f"{c['label'].lower()} {vs} (needs {c.get('need')})"
+
+
+def aplus_route_status(tr: pd.DataFrame, split) -> dict:
+    """Where an idea stands on the own-record A+ route (calibrate.STANDALONE), the route every strategy promoted since
+    Dec 15, 2026 went live through: {"ok", "conditions", "missed": [...], "n_missed", "sentence"}."""
+    from .calibrate import standalone_record
+    sa = standalone_record(tr, split)
+    missed = [c for c in (sa.get("checks") or []) if not c.get("ok")]
+    out = {"ok": bool(sa.get("ok")), "conditions": list(sa.get("conditions") or []), "n_missed": len(missed),
+           "missed": [{"key": c.get("key"), "label": c.get("label"), "value": c.get("value"), "need": c.get("need")} for c in missed]}
+    labs = ", ".join(S.CONDITION_PLURAL.get(c, c) for c in out["conditions"])
+    if out["ok"]:
+        out["sentence"] = (f"A+ on its own record: passes every check ({labs}); the promotion check replays the desk with "
+                           "its setups sent as A+ there.")
+    elif missed and missed[0].get("key") == "conditions":
+        out["sentence"] = ("A+ on its own record: no market condition where it won 75%+ in both periods with 100+ trades "
+                           "each, so it can only go live through the pooled model.")
+    elif missed:
+        out["sentence"] = (f"A+ on its own record ({labs}): misses {len(missed)} check{'s' if len(missed) > 1 else ''}: "
+                           + "; ".join(_fmt_check(c) for c in missed[:3]) + ". A variant that fixes "
+                           + ("it" if len(missed) == 1 else "them") + " is the way to go live.")
+    return out
+
+
 def evaluate_spec(spec: dict, ind: dict, P: dict, P_live: dict, split, now, by="research", log=print,
                   today: dict | None = None) -> dict:
     t0 = time.time()
@@ -1092,7 +1149,18 @@ def evaluate_spec(spec: dict, ind: dict, P: dict, P_live: dict, split, now, by="
             summary += (f" On the setups the desk would send ({o_['trades']} graded 2022-now, "
                         + (f"{100 * o_['win_rate']:.1f}% won" if o_["win_rate"] is not None else "none filled")
                         + "), it misses: " + "; ".join(c["label"].lower() + f" (needs {c['need']})" for c in miss[:3]) + ".")
+    # Dec 18, 2026 (owner: learn why so many candidates never go live): every strategy promoted since Dec 15 went live
+    # through the own-record A+ route, and the candidates that wait mostly miss one of its checks (win rate by signal
+    # day, signal days, weakest year) or never get their setups sent by the pooled model. So every test reports where
+    # it stands on that route, check by check, and the daily review builds the next variant against the missed check.
+    try:
+        aplus_route = aplus_route_status(tr, split)
+    except Exception as ex:   # a guide: never a reason to lose a test
+        aplus_route = {"error": repr(ex)[:200]}
+    if aplus_route.get("sentence") and verdict in ("candidate", "watch", "redundant"):
+        summary += " " + aplus_route["sentence"]
     doc = {**base, "verdict": verdict, "summary": summary, "path": path, "checks": checks + q, "live_rule_ok": bool(ok_live),
+           "aplus_route": {k: v for k, v in aplus_route.items() if k != "sentence"},
            "live_reason": live_reason, "variant": variant, "rules": R.describe({**spec, "params": variant, "grid": {}}),
            "train": _compact(st_train), "oos": _compact(st_test), "overlap_live": round(overlap, 3),
            "oos_signals_per_week": round(per_week, 2), "grade_preview": gp, "by_condition": bc, "all_weather": aw,
@@ -1351,6 +1419,10 @@ def cmd_next(state_dir, out_dir, data_dir=None):
     res["families_covered"] = families
     focus = research_focus(state_dir)
     track = payoff_track()
+    lesson = design_lesson(latest)
+    if focus and lesson:
+        focus["design_lesson"] = lesson["sentence"]   # what goes live and what stalls, from the desk's own history
+    res["one_check_from_aplus"] = lesson.get("one_check_from_aplus", []) if lesson else []
     if focus:
         focus["reward_at_least_risk"] = track["every_day"] + " " + track["how_it_is_judged"]
         res["focus"] = focus  # when designing a new idea, serve this first
