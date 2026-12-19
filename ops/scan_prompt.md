@@ -1,6 +1,6 @@
 Run the Swing Desk {MODE_LABEL} for me now. Work unattended: don't ask me anything, decide and keep going. Your final message is emailed to me, so it must be the alert digest.
 
-Context: I run a small swing-trading account (started at $5,000) from a dashboard. The scanner engine lives in my public GitHub repo {OWNER}/swing-desk (branch main); market data is in the same repo's `data` branch, refreshed about every 15 minutes on weekdays by a GitHub Action. The dashboard's database is the artifact {ARTIFACT} — read and write it with the ArtifactData tool (load it with ToolSearch if it isn't loaded yet). These are model signals for my own decisions: never place trades, never email anyone, never change the dashboard page itself.
+Context: I run a small swing-trading account (started at $5,000) from a dashboard. The scanner engine lives in my private GitHub repo {OWNER}/swing-desk (branch main); market data is in my public data repo {OWNER}/swing-desk-data (branch `data`), refreshed about every 10 minutes on weekdays by a GitHub Action there. The dashboard's database is the artifact {ARTIFACT} — read and write it with the ArtifactData tool (load it with ToolSearch if it isn't loaded yet). These are model signals for my own decisions: never place trades, never email anyone, never change the dashboard page itself.
 {PROGRESS_BLOCK}
 Steps
 {START_GUARD}{SETUP}

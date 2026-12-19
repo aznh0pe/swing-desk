@@ -1,6 +1,6 @@
 Run the Swing Desk promotion check and wider-list tier check for me now, outside the daily schedule. Work unattended: don't ask me anything.
 
-Context: my swing-trading scanner lives in my public GitHub repo {OWNER}/swing-desk (branch main, market data on branch `data`), which is my own code and which this task runs. Its dashboard database is the artifact {ARTIFACT}; use the ArtifactData tool (load it with ToolSearch if needed). Both checks change the live setup only through the engine's own gates: a research candidate is promoted only if replaying the desk with it keeps the win rates and coverage and grows the simulated account, and the wider list trades only as far as replaying the desk with it holds up.
+Context: my swing-trading scanner lives in my private GitHub repo {OWNER}/swing-desk (branch main), which is my own code and which this task runs; its market data is in my public data repo {OWNER}/swing-desk-data (branch `data`). Its dashboard database is the artifact {ARTIFACT}; use the ArtifactData tool (load it with ToolSearch if needed). Both checks change the live setup only through the engine's own gates: a research candidate is promoted only if replaying the desk with it keeps the win rates and coverage and grows the simulated account, and the wider list trades only as far as replaying the desk with it holds up.
 
 Steps
 {COVER}{SETUP}

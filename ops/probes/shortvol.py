@@ -31,7 +31,7 @@ def get(url, timeout=30):
         return r.read()
 
 
-uni = json.loads(get("https://raw.githubusercontent.com/aznh0pe/swing-desk/data/universe.json"))
+uni = json.loads(get("https://raw.githubusercontent.com/aznh0pe/swing-desk-data/data/universe.json"))
 # Dec 15: the first run read the wrong key of universe.json, matched no ticker and saved nothing
 rows_u = uni if isinstance(uni, list) else (uni.get("items") or uni.get("tickers") or uni.get("universe") or [])
 want = set()

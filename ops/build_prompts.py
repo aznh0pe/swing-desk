@@ -33,9 +33,9 @@ SETUP = (
     "/tmp/sd-engine` (retry up to 3 times, 20 s apart) and call /tmp/sd-engine C. It is my repo and the same code the dashboard "
     "publishes. Add a sentence to ISSUES.\n"
     "   c. If neither way can run, follow \"If the scanner can't run\" at the end.\n"
-    "   Then in Bash: W=/tmp/sd; rm -rf $W; mkdir -p $W/state; `git clone --depth 1 -b data https://github.com/{OWNER}/swing-desk "
+    "   Then in Bash: W=/tmp/sd; rm -rf $W; mkdir -p $W/state; `git clone --depth 1 -b data https://github.com/{OWNER}/swing-desk-data "
     "$W/data` for the market data (retry up to 3 times, 20 s apart; if it keeps failing, `cd $C && python3 -c \"from engine.data import "
-    "fetch_branch; print(fetch_branch('{OWNER}/swing-desk','data','$W/data'))\"`, and add a sentence to ISSUES). If imports fail, "
+    "fetch_branch; print(fetch_branch('{OWNER}/swing-desk-data','data','$W/data'))\"`, and add a sentence to ISSUES). If imports fail, "
     "`pip install --break-system-packages -q pandas numpy scikit-learn pyarrow`."
 )
 
@@ -302,6 +302,33 @@ def fill(text: str, values: dict) -> str:
     return text
 
 
+# Dec 19, 2026 (the code repo goes private, the feed moves to {OWNER}/swing-desk-data): every scheduled task's own text
+# is a short loader that reads its full instructions at run time, from the dashboard (tasks/<file>, published by the ship
+# gate with the engine) or from the private repo. The instructions live in one place, and a change is one push and one
+# publish instead of rewriting every task. The snapshot task keeps its full text: it is the tools check that must not
+# depend on anything it checks.
+LOADERS = {
+    "premarket": ("pre-market check", "premarket.md", "pre-market check"),
+    "preclose": ("pre-close scan", "preclose.md", "pre-close scan"),
+    "preclose_late": ("late pre-close check", "preclose_late.md", "late pre-close check"),
+    "postclose": ("post-close setup scan", "postclose.md", "post-close scan"),
+    "learning": ("daily learning review and strategy research", "learning.md", "daily review"),
+    "weekly": ("weekly recalibration", "weekly.md", "weekly recalibration"),
+    "weekend": ("Sunday refresh", "weekend.md", "Sunday refresh"),
+    "manual": ("scan (the dashboard's Scan now button)", "manual.md", "manual scan"),
+    "checks": ("promotion and tier checks", "checks.md", "checks run"),
+    "backup_premarket": ("pre-market backup check", "backup_premarket.md", "pre-market backup check"),
+    "halfday": ("early pre-close scan for today's half day", "preclose_halfday.md", "half-day pre-close scan"),
+    "late_halfday": ("late pre-close check for today's half day", "preclose_late_halfday.md", "half-day late check"),
+}
+
+
+def loader_text(name: str, owner: str, artifact: str) -> str:
+    what, file, short = LOADERS[name]
+    return (HERE / "loader_task.md").read_text().replace("{WHAT}", what).replace("{FILE}", file).replace(
+        "{SHORT}", short).replace("{OWNER}", owner).replace("{ARTIFACT}", artifact)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--owner", default="aznh0pe")
@@ -325,6 +352,10 @@ def main():
         txt = fill(backup_t, {"WAIT_MIN": "20", **{k: v for k, v in vals.items() if k != "TARGET"}})
         txt = fill(txt, {"HOLIDAYS": _holidays(), "ARTIFACT": a.artifact})
         (out / f"{name}.md").write_text(txt.replace("{TARGET_PROMPT}", target))
+    ld = out / "loaders"   # each scheduled task's own short text (rolled out with update_trigger; see LOADERS)
+    ld.mkdir(exist_ok=True)
+    for name in LOADERS:
+        (ld / f"{name}.txt").write_text(loader_text(name, a.owner, a.artifact))
     for f in sorted(out.glob("*.md")):
         left = [s for s in ("{MODE", "{OWNER}", "{ARTIFACT}", "{NEWS_STEP}", "{PROGRESS_BLOCK}", "{SCAN_ARGS}", "{SETUP}", "{START_GUARD}",
                             "{TARGET", "{DUE}", "{CHECK_", "{COVER}", "{WHAT}", "{FILE}", "{LATE_NOTE}", "{MADE_UP}", "{SHORT}", "{OK_LINE}", "{URGENCY}", "{CLOSED_RULE}", "{HOLIDAYS}", "{TARGET_ID}", "{WAIT_MIN}") if s in f.read_text()]

@@ -1,6 +1,6 @@
 Run the Swing Desk weekly recalibration for me now. Work unattended: don't ask me anything.
 
-Context: my swing-trading scanner lives in my public GitHub repo {OWNER}/swing-desk (branch main; market data incl. the history files on branch `data`, rebuilt early Saturday). Its dashboard database is the artifact {ARTIFACT}; use the ArtifactData tool (load it with ToolSearch if needed). Priority: highest win rate that still clears profit-factor and expectancy floors, and new research strategies only when they make the A+ set better.
+Context: my swing-trading scanner lives in my private GitHub repo {OWNER}/swing-desk (branch main); its market data, incl. the history files rebuilt early Saturday, is in my public data repo {OWNER}/swing-desk-data (branch `data`). Its dashboard database is the artifact {ARTIFACT}; use the ArtifactData tool (load it with ToolSearch if needed). Priority: highest win rate that still clears profit-factor and expectancy floors, and new research strategies only when they make the A+ set better.
 
 Steps
 {COVER}{SETUP}

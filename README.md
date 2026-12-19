@@ -120,7 +120,7 @@ the scanner adds step 6 (done) to its results batch, which drives the progress b
 
 ```bash
 pip install pandas numpy scikit-learn pyarrow
-git clone --depth 1 -b data https://github.com/<you>/swing-desk data
+git clone --depth 1 -b data https://github.com/<you>/swing-desk-data data
 python -m engine.calibrate backtest --data data --out bt      # needs history.parquet
 python -m engine.scan --mode postclose --data data --out out  # writes out/digest.md
 ```

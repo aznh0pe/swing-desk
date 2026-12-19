@@ -1,7 +1,7 @@
 """The Operations runbook: how the desk works today. engine.docs renders it at the top of the project doc
 "Swing Desk - Operations & Reliability", above the recent changes. Edit it here when the way the desk works changes
 (and say what changed in a dated change entry); it ships with every engine publish. No trades, alerts or personal
-details belong here: this file is in the public repository."""
+details belong here: this file is also published with the dashboard (the repository is private since Dec 2026)."""
 
 RUNBOOK = r"""
 How the desk runs, as of the engine this doc was rendered with. Times are Pacific. Changes are listed below the
@@ -18,11 +18,16 @@ runbook (the last 30 days); older ones are in the yearly "Operations digest" and
   until one is made the last vault keeps taking history (its tally warns at 45%).
 - **Engine** (Python): scanner, grader, learning review, research, recalibration, exports, housekeeping, project
   docs. Published with the dashboard as engine/<file>.py.txt (the publisher refuses .py); every run loads that
-  copy first. The repository (aznh0pe/swing-desk, public: code, prompts, research specs, never trades, alerts or
-  personal details) is the source of record and the fallback.
-- **Market data**: a GitHub Action refreshes prices every 10 minutes on trading days into the public data branch;
+  copy first. The repository (aznh0pe/swing-desk, private since Dec 2026: code, prompts, research specs; never trades,
+  alerts or personal details) is the source of record and the fallback.
+- **Market data**: a GitHub Action in the public data repo aznh0pe/swing-desk-data (moved there Dec 2026; it holds only
+  the feed, the exchange calendar and the data branches) refreshes prices every 10 minutes on trading days into its
+  `data` branch;
   a daily bar counts only once its regular session is over (overnight trading from Dec 7, 2026 changes nothing).
-- **Scheduled tasks** (this project only; their ids are in ops/schedule.json): pre-market check 5:17 AM (its backup
+- **Records**: the evening snapshot run backs up every dashboard record once a day to the private repo
+  aznh0pe/swing-desk-records (and only there on GitHub); git history keeps every day.
+- **Scheduled tasks** (this project only; their ids are in ops/schedule.json; since Dec 2026 each task's own text is a
+  short loader that reads its instructions, ops/generated/<task>.md, from the dashboard copy tasks/<file> or the repo): pre-market check 5:17 AM (its backup
   check 5:47, the only backup check since Dec 14, 2026), pre-close scan 12:25 PM and late check 12:47 PM, post-close
   scan 2:05 PM, daily learning review 3:12 PM, weekly recalibration Saturday 10:14 AM, weekend refresh Sunday 4:17 PM,
   Scan now (dashboard button), promotion and wider-list checks (on demand), and two dated runs per
@@ -209,7 +214,7 @@ nearing 45% of its size. A warning is a run problem.
 - Every exclusion has a re-check date. The news on every position is read on every check; a position never stays
   unverified.
 - Never list every scheduled task, change a task's model, touch another project's tasks, or fire Scan now unless
-  the owner asks. The repository is public: no trades, alerts or personal details in it.
+  the owner asks. No trades, alerts or personal details in the code repo, and never anything but the feed in the public data repo.
 
 ## What the desk reads every day to get better
 

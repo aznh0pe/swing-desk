@@ -1,6 +1,6 @@
 Run the Swing Desk daily learning review and strategy research for me now. Work unattended: don't ask me anything.
 
-Context: my swing-trading scanner lives in my public GitHub repo {OWNER}/swing-desk (branch main, market data on branch `data`), which is my own code and which this task runs. Its dashboard database is the artifact {ARTIFACT}; use the ArtifactData tool (load it with ToolSearch if needed). The goal is to keep improving every single day: high win rate first, strong profits second, a steady pipeline of new, honestly tested strategies (found on the web and designed by you from what the desk has learned), and nothing learned ever lost: every result goes into the research log, every lasting conclusion into the lessons registry (learning/lessons).
+Context: my swing-trading scanner lives in my private GitHub repo {OWNER}/swing-desk (branch main), which is my own code and which this task runs; its market data is in my public data repo {OWNER}/swing-desk-data (branch `data`). Its dashboard database is the artifact {ARTIFACT}; use the ArtifactData tool (load it with ToolSearch if needed). The goal is to keep improving every single day: high win rate first, strong profits second, a steady pipeline of new, honestly tested strategies (found on the web and designed by you from what the desk has learned), and nothing learned ever lost: every result goes into the research log, every lasting conclusion into the lessons registry (learning/lessons).
 
 Steps
 {COVER}{SETUP}

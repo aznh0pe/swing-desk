@@ -4,7 +4,7 @@ Dec 15, 2026: the daily review told the owner "The dashboard's engine copy and G
 an engine fix to the dashboard and only then pushed it to GitHub; the push was refused (the new code named private
 details, since scrubbed), so for hours the two copies differed. Three rules now make that impossible:
 
-  1. Nothing private is committed: a privacy scan (kept outside this public repo, because its word list is private)
+  1. Nothing private is committed: a privacy scan (kept outside this repo, because its word list is private)
      runs on every commit and push through git hooks, and again in the gate below.
   2. Push first, publish second: `python3 ops/ship.py gate` prints the files to publish ONLY when the work tree is
      clean, the manifest matches the code, the privacy scan passes and GitHub main already is this commit. If the push
@@ -45,6 +45,8 @@ def served(rel: str) -> str | None:
         return "index.html"
     if rel == "ops/engine_manifest.json":
         return "engine/MANIFEST.json"
+    if rel.startswith("ops/generated/") and rel.count("/") == 2 and rel.endswith(".md"):
+        return "tasks/" + rel.rsplit("/", 1)[1]   # Dec 19, 2026: the task instructions the loaders read (build_prompts.LOADERS)
     if rel in V.files(ROOT):
         return rel + ".txt" if rel.endswith(".py") else rel
     return None
